@@ -25,6 +25,7 @@ npm-debug.log*
 
 # Local databases and user data
 backend/data/db.json
+backend/data/*.corrupt-*
 
 # Editor and operating system files
 .vscode/

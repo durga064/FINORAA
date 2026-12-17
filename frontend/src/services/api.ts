@@ -1,4 +1,4 @@
-import { User, HealthScore, Transaction, Budget, Bill, FinancialGoal, AnomalyAlert, NotificationItem, AIMessage } from '../types';
+import { User, HealthScore, Transaction, Budget, Bill, FinancialGoal, AnomalyAlert, NotificationItem, DashboardData, ReportPeriod, ReportData, DebtData } from '../types';
 
 const API_BASE = '/api';
 
@@ -8,9 +8,32 @@ export async function fetchUser(): Promise<User> {
   return res.json();
 }
 
+export async function updateUser(profile: Partial<User>): Promise<User> {
+  const res = await fetch(`${API_BASE}/user`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(profile),
+  });
+  if (!res.ok) throw new Error('Failed to update user profile');
+  return res.json();
+}
+
 export async function fetchHealthScore(): Promise<HealthScore> {
   const res = await fetch(`${API_BASE}/health-score`);
   if (!res.ok) throw new Error('Failed to fetch health score');
+  return res.json();
+}
+
+export async function fetchDashboard(): Promise<DashboardData> {
+  const res = await fetch(`${API_BASE}/dashboard`);
+  if (!res.ok) throw new Error('Failed to fetch dashboard data');
+  return res.json();
+}
+
+export async function fetchReport(period: ReportPeriod, referenceDate?: string): Promise<ReportData> {
+  const params = referenceDate ? `?date=${encodeURIComponent(referenceDate)}` : '';
+  const res = await fetch(`${API_BASE}/reports/${period}${params}`);
+  if (!res.ok) throw new Error('Failed to fetch financial report');
   return res.json();
 }
 
@@ -33,6 +56,16 @@ export async function createTransaction(tx: Omit<Transaction, 'id'>): Promise<Tr
 export async function deleteTransaction(id: string): Promise<void> {
   const res = await fetch(`${API_BASE}/transactions/${id}`, { method: 'DELETE' });
   if (!res.ok) throw new Error('Failed to delete transaction');
+}
+
+export async function updateTransaction(id: string, tx: Omit<Transaction, 'id'>): Promise<Transaction> {
+  const res = await fetch(`${API_BASE}/transactions/${id}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(tx),
+  });
+  if (!res.ok) throw new Error('Failed to update transaction');
+  return res.json();
 }
 
 export async function fetchBudgets(): Promise<Budget[]> {
@@ -99,11 +132,14 @@ export async function createGoal(goal: Omit<FinancialGoal, 'id'>): Promise<Finan
   return res.json();
 }
 
-export async function contributeToGoal(id: string, amount: number): Promise<FinancialGoal> {
+export async function contributeToGoal(id: string, amount: number, idempotencyKey: string): Promise<FinancialGoal & { duplicate?: boolean }> {
   const res = await fetch(`${API_BASE}/goals/${id}/contribute`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ amount }),
+    headers: {
+      'Content-Type': 'application/json',
+      'Idempotency-Key': idempotencyKey
+    },
+    body: JSON.stringify({ amount, idempotencyKey }),
   });
   if (!res.ok) throw new Error('Failed to contribute to goal');
   return res.json();
@@ -122,7 +158,7 @@ export async function resolveAnomaly(id: string): Promise<{ success: boolean; an
   return res.json();
 }
 
-export async function sendAIChat(message: string): Promise<{ answer: string; dataSummary?: Record<string, any> }> {
+export async function sendAIChat(message: string): Promise<{ answer: string; dataSummary?: Record<string, string | number | boolean | null | undefined>; explanationType?: 'deterministic' }> {
   const res = await fetch(`${API_BASE}/ai/chat`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -146,4 +182,65 @@ export async function markNotificationRead(id: string): Promise<void> {
 export async function resetDemoData(): Promise<void> {
   const res = await fetch(`${API_BASE}/demo/reset`, { method: 'POST' });
   if (!res.ok) throw new Error('Failed to reset demo data');
+}
+
+export async function updateAnomalySensitivity(value: number): Promise<{ anomalySensitivity: number }> {
+  const res = await fetch(`${API_BASE}/settings/anomaly-sensitivity`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ value }),
+  });
+  if (!res.ok) throw new Error('Failed to update anomaly sensitivity');
+  return res.json();
+}
+
+export async function fetchDebt(): Promise<DebtData> {
+  const res = await fetch(`${API_BASE}/debt`);
+  if (!res.ok) throw new Error('Failed to fetch debt and credit records');
+  return res.json();
+}
+
+async function debtMutation(path: string, method: 'POST' | 'PUT' | 'DELETE', body?: Record<string, unknown>): Promise<unknown> {
+  const res = await fetch(`${API_BASE}/debt${path}`, {
+    method,
+    headers: body ? { 'Content-Type': 'application/json' } : undefined,
+    body: body ? JSON.stringify(body) : undefined
+  });
+  if (!res.ok) throw new Error('Debt operation failed');
+  return res.json();
+}
+
+export async function createDebtRecord(type: 'loans' | 'cards' | 'lent' | 'borrowed', body: Record<string, unknown>): Promise<unknown> {
+  return debtMutation(`/${type}`, 'POST', body);
+}
+
+export async function updateDebtRecord(type: 'loans' | 'cards' | 'lent' | 'borrowed', id: string, body: Record<string, unknown>): Promise<unknown> {
+  return debtMutation(`/${type}/${id}`, 'PUT', body);
+}
+
+export async function deleteDebtRecord(type: 'loans' | 'cards' | 'lent' | 'borrowed', id: string): Promise<unknown> {
+  return debtMutation(`/${type}/${id}`, 'DELETE');
+}
+
+export async function repayDebt(
+  type: 'loans' | 'cards' | 'lent' | 'borrowed',
+  id: string,
+  body: Record<string, unknown>,
+  suppliedIdempotencyKey?: string
+): Promise<{ success: boolean; record: unknown; repayment: unknown; duplicate: boolean }> {
+  const idempotencyKey = suppliedIdempotencyKey || (
+    typeof crypto !== 'undefined' && crypto.randomUUID
+      ? crypto.randomUUID()
+      : `repayment_${id}_${Date.now()}`
+  );
+  const res = await fetch(`${API_BASE}/debt/${type}/${id}/repayment`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Idempotency-Key': idempotencyKey
+    },
+    body: JSON.stringify({ ...body, idempotencyKey })
+  });
+  if (!res.ok) throw new Error('Debt repayment failed');
+  return res.json();
 }

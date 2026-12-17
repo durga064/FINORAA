@@ -1,6 +1,6 @@
 import React from 'react';
 import { HealthScore } from '../types';
-import { ShieldCheck, TrendingUp, AlertCircle, CheckCircle2 } from 'lucide-react';
+import { ShieldCheck, AlertCircle, CheckCircle2 } from 'lucide-react';
 
 interface HealthScoreGaugeProps {
   healthScore: HealthScore | null;
@@ -74,7 +74,7 @@ export const HealthScoreGauge: React.FC<HealthScoreGaugeProps> = ({ healthScore 
           </div>
 
           <p className="text-xs text-slate-400 mt-2 text-center max-w-xs">
-            Top 15% financial stability relative to peers in your income band (₹45,000/mo).
+            Financial stability is calculated from the available account telemetry.
           </p>
         </div>
 
@@ -109,7 +109,7 @@ export const HealthScoreGauge: React.FC<HealthScoreGaugeProps> = ({ healthScore 
                 <span className="text-emerald-400 font-bold">•</span>
                 <span>{pos}</span>
               </li>
-            )) || <li>• Strong savings rate (+24.5%)</li>}
+            )) || <li>• Savings data is available from current account telemetry.</li>}
           </ul>
         </div>
 
@@ -123,7 +123,7 @@ export const HealthScoreGauge: React.FC<HealthScoreGaugeProps> = ({ healthScore 
                 <span className="text-amber-400 font-bold">•</span>
                 <span>{neg}</span>
               </li>
-            )) || <li>• Food spending at 94% budget</li>}
+            )) || <li>• Review current budget utilization and overdue obligations.</li>}
           </ul>
         </div>
       </div>

@@ -1,12 +1,9 @@
 import React, { useState } from 'react';
 import { useFinance } from '../context/FinanceContext';
 import { 
-  Receipt, 
   Plus, 
   Calendar, 
   CheckCircle2, 
-  Clock, 
-  AlertTriangle, 
   Zap, 
   CreditCard, 
   Wifi, 

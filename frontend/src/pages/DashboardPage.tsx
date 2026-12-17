@@ -37,41 +37,28 @@ function getGreeting(): string {
 }
 
 export const DashboardPage: React.FC = () => {
-  const { user, healthScore, bills, setCurrentTab, payBill } = useFinance();
+  const { user, healthScore, dashboard, budgets, goals, bills, setCurrentTab, payBill } = useFinance();
 
   // Financial KPI Metrics
-  const balance = user?.totalBalance || 82450;
-  const income = user?.monthlyIncome || 45000;
-  const expenses = 24800;
-  const savingsRate = user?.savingsRate || 24.5;
+  const balance = dashboard?.balance ?? user?.totalBalance ?? 0;
+  const income = dashboard?.monthlyIncome ?? user?.monthlyIncome ?? 0;
+  const expenses = dashboard?.expenses ?? 0;
+  const savingsRate = dashboard?.savingsRate ?? user?.savingsRate ?? 0;
+  const topBudget = [...budgets].sort((left, right) =>
+    (right.spent / Math.max(1, right.planned)) - (left.spent / Math.max(1, left.planned)))[0];
 
   // Chart Data
-  const monthlyData = [
-    { month: 'Apr', Income: 42000, Expense: 21000 },
-    { month: 'May', Income: 42000, Expense: 23500 },
-    { month: 'Jun', Income: 45000, Expense: 22000 },
-    { month: 'Jul', Income: 45000, Expense: 26000 },
-    { month: 'Aug', Income: 45000, Expense: 21500 },
-    { month: 'Sep', Income: 45000, Expense: 24800 },
-  ];
+  const monthlyData = dashboard?.monthlyData || [];
 
-  const categoryPieData = [
-    { name: 'Rent & Bills', value: 13200, color: '#38bdf8' },
-    { name: 'Food & Dining', value: 4700, color: '#f59e0b' },
-    { name: 'Shopping', value: 3400, color: '#6366f1' },
-    { name: 'Transport', value: 1820, color: '#10b981' },
-    { name: 'Entertainment', value: 1680, color: '#a855f7' },
-  ];
+  const categoryColors = ['#38bdf8', '#f59e0b', '#6366f1', '#10b981', '#a855f7'];
+  const categoryPieData = (dashboard?.categoryBreakdown || []).map((item, index) => ({
+    name: item.category,
+    value: item.amount,
+    color: categoryColors[index % categoryColors.length]
+  }));
   const totalPieValue = categoryPieData.reduce((sum, c) => sum + c.value, 0);
 
-  const savingsTrend = [
-    { month: 'Apr', savings: 55000 },
-    { month: 'May', savings: 61000 },
-    { month: 'Jun', savings: 68000 },
-    { month: 'Jul', savings: 73000 },
-    { month: 'Aug', savings: 78500 },
-    { month: 'Sep', savings: 82450 },
-  ];
+  const savingsTrend = dashboard?.savingsTrend || [];
 
   const upcomingBills = bills.filter(b => b.status === 'Upcoming').slice(0, 3);
 
@@ -87,12 +74,15 @@ export const DashboardPage: React.FC = () => {
     .reduce((sum, b) => sum + b.amount, 0);
 
   // Connected AI Insights
+  const topGoal = [...goals].sort((left, right) => (right.projectedDelayDays || 0) - (left.projectedDelayDays || 0))[0];
   const insights = [
     {
       id: 1,
       severity: 'warning',
-      title: 'Food Spending Increase Detected',
-      message: 'Food & Dining expenses increased 32% this month (₹4,700 spent of ₹5,000 budget).',
+      title: topBudget ? `${topBudget.category} Budget Status` : 'Budget Status',
+      message: topBudget
+        ? `${topBudget.category} spending is ₹${topBudget.spent.toLocaleString('en-IN')} of ₹${topBudget.planned.toLocaleString('en-IN')} planned.`
+        : 'No budget data is available.',
       actionText: 'View Food Budget',
       actionTab: 'budgets',
     },
@@ -100,15 +90,17 @@ export const DashboardPage: React.FC = () => {
       id: 2,
       severity: 'info',
       title: 'Savings Rate Optimization',
-      message: 'Your monthly savings rate improved by +6.2% compared to last quarter.',
+      message: `Your backend-calculated savings rate is ${dashboard?.savingsRate ?? 0}%.`,
       actionText: 'Ask AI Advice',
       actionTab: 'assistant',
     },
     {
       id: 3,
       severity: 'critical',
-      title: 'Goal Timeline Pressure',
-      message: 'Reducing discretionary food orders by ₹800/mo will prevent a 12-day delay on your MacBook Air M3 goal.',
+      title: topGoal ? 'Goal Timeline Pressure' : 'Goal Timeline',
+      message: topGoal
+        ? `${topGoal.title} is ${topGoal.status || 'on track'}${(topGoal.projectedDelayDays || 0) > 0 ? ` with a ${topGoal.projectedDelayDays}-day projected delay` : ''}.`
+        : 'No financial goal data is available.',
       actionText: 'Check Goal Projection',
       actionTab: 'goals',
     },
@@ -125,7 +117,7 @@ export const DashboardPage: React.FC = () => {
           <h1 className="text-2xl md:text-3xl font-extrabold text-white tracking-tight">
             {getGreeting()}, {user?.name.split(' ')[0] || 'Alex'} 👋
           </h1>
-          <p className="text-sm text-slate-400 mt-1">Here is your connected financial overview for September 2026.</p>
+          <p className="text-sm text-slate-400 mt-1">Here is your latest connected financial overview.</p>
         </div>
 
         <button 
@@ -151,7 +143,7 @@ export const DashboardPage: React.FC = () => {
             <h3 className="text-2xl font-extrabold text-white tracking-tight">₹{balance.toLocaleString('en-IN')}</h3>
             <div className="flex items-center gap-1.5 mt-2 text-xs text-emerald-400 font-semibold">
               <ArrowUpRight className="w-4 h-4" />
-              <span>+8.4% this month</span>
+              <span>₹{(dashboard?.netSavings ?? 0).toLocaleString('en-IN')} net savings</span>
             </div>
           </div>
         </div>
@@ -184,7 +176,11 @@ export const DashboardPage: React.FC = () => {
             <h3 className="text-2xl font-extrabold text-white tracking-tight">₹{expenses.toLocaleString('en-IN')}</h3>
             <div className="flex items-center gap-1.5 mt-2 text-xs text-amber-400 font-semibold">
               <ArrowUpRight className="w-4 h-4" />
-              <span>94% Food budget used</span>
+              <span>
+                {topBudget
+                  ? `${Math.round((topBudget.spent / Math.max(1, topBudget.planned)) * 100)}% ${topBudget.category} budget used`
+                  : 'No budget pressure data'}
+              </span>
             </div>
           </div>
         </div>
@@ -201,7 +197,9 @@ export const DashboardPage: React.FC = () => {
             <h3 className="text-2xl font-extrabold text-white tracking-tight">{savingsRate}%</h3>
             <div className="flex items-center gap-1.5 mt-2 text-xs text-emerald-400 font-semibold">
               <ArrowUpRight className="w-4 h-4" />
-              <span>Target: 25.0%</span>
+              <span>
+                Goal savings ₹{(dashboard?.goalSavings ?? 0).toLocaleString('en-IN')} · Net worth ₹{(dashboard?.netWorth ?? 0).toLocaleString('en-IN')}
+              </span>
             </div>
           </div>
         </div>

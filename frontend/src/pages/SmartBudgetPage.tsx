@@ -1,12 +1,9 @@
 import React, { useState } from 'react';
 import { useFinance } from '../context/FinanceContext';
 import { 
-  PieChart, 
   Plus, 
   Sparkles, 
   AlertTriangle, 
-  TrendingUp, 
-  CheckCircle2, 
   ShieldCheck, 
   Utensils, 
   Car, 
@@ -19,7 +16,7 @@ import * as api from '../services/api';
 
 export const SmartBudgetPage: React.FC = () => {
   const { budgets, addBudget, user, addToast, refreshData } = useFinance();
-  const [monthlyIncomeInput, setMonthlyIncomeInput] = useState<number>(user?.monthlyIncome || 45000);
+  const [monthlyIncomeInput, setMonthlyIncomeInput] = useState<number>(user?.monthlyIncome || 0);
   const [isModalOpen, setIsModalOpen] = useState(false);
 
   // New Budget Form
@@ -27,8 +24,6 @@ export const SmartBudgetPage: React.FC = () => {
   const [planned, setPlanned] = useState('');
 
   const totalPlanned = budgets.reduce((acc, b) => acc + b.planned, 0);
-  const totalSpent = budgets.reduce((acc, b) => acc + b.spent, 0);
-
   const highestSpentBudget = budgets
     .filter(b => (b.spent / b.planned) >= 0.85) // Only consider if >= 85% spent
     .sort((a, b) => (b.spent / b.planned) - (a.spent / a.planned))[0];
@@ -62,7 +57,7 @@ export const SmartBudgetPage: React.FC = () => {
       }
       addToast('success', 'Auto-Budget Created', `Generated 50/30/20 budget for ₹${monthlyIncomeInput.toLocaleString()}`);
       refreshData();
-    } catch (err) {
+    } catch {
       addToast('error', 'Failed to generate auto budget');
     }
   };

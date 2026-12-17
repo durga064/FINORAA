@@ -1,17 +1,33 @@
 import React, { useState } from 'react';
 import { useFinance } from '../context/FinanceContext';
-import { Settings, User as UserIcon, Shield, Sliders, RotateCcw, CheckCircle2 } from 'lucide-react';
+import { User as UserIcon, Sliders, RotateCcw } from 'lucide-react';
+import { updateAnomalySensitivity, updateUser } from '../services/api';
 
 export const SettingsPage: React.FC = () => {
-  const { user, theme, toggleTheme, resetDemo, addToast } = useFinance();
+  const { user, resetDemo, addToast, refreshData } = useFinance();
   const [name, setName] = useState(user?.name || 'Alex Morgan');
   const [email, setEmail] = useState(user?.email || 'alex.morgan@finova.ai');
-  const [income, setIncome] = useState(user?.monthlyIncome || 45000);
+  const [income, setIncome] = useState(user?.monthlyIncome || 0);
   const [sensitivity, setSensitivity] = useState(85);
 
-  const handleSaveProfile = (e: React.FormEvent) => {
+  const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
-    addToast('success', 'Profile Updated', 'Saved user profile settings.');
+    try {
+      await updateUser({ name, email, monthlyIncome: income });
+      await refreshData();
+      addToast('success', 'Profile Updated', 'Saved user profile settings.');
+    } catch {
+      addToast('error', 'Profile Update Failed', 'The backend rejected the profile changes.');
+    }
+  };
+
+  const handleSensitivityCommit = async () => {
+    try {
+      await updateAnomalySensitivity(sensitivity);
+      addToast('success', 'Sensitivity Updated', `Anomaly threshold set to ${sensitivity}.`);
+    } catch {
+      addToast('error', 'Sensitivity Update Failed');
+    }
   };
 
   return (
@@ -19,7 +35,7 @@ export const SettingsPage: React.FC = () => {
       {/* Header */}
       <div>
         <h1 className="text-2xl md:text-3xl font-extrabold text-white tracking-tight">System Settings</h1>
-        <p className="text-sm text-slate-400 mt-1">Configure profile preferences, AI telemetry, and ML sensitivity thresholds.</p>
+        <p className="text-sm text-slate-400 mt-1">Configure profile preferences, AI telemetry, and anomaly sensitivity thresholds.</p>
       </div>
 
       {/* Profile Form */}
@@ -71,13 +87,13 @@ export const SettingsPage: React.FC = () => {
         </form>
       </div>
 
-      {/* ML Sensitivity Slider */}
+      {/* Sensitivity Slider */}
       <div className="p-6 rounded-3xl bg-slate-900/90 border border-slate-800/80 shadow-xl space-y-4">
         <div className="flex items-center gap-3 border-b border-slate-800 pb-4">
           <Sliders className="w-5 h-5 text-rose-400" />
           <div>
-            <h3 className="font-bold text-base text-white">ML Anomaly Detection Sensitivity</h3>
-            <p className="text-xs text-slate-400">Scikit-learn IsolationForest risk threshold trigger score</p>
+            <h3 className="font-bold text-base text-white">Anomaly Detection Sensitivity</h3>
+            <p className="text-xs text-slate-400">Statistical heuristic risk threshold trigger score</p>
           </div>
         </div>
 
@@ -93,6 +109,9 @@ export const SettingsPage: React.FC = () => {
             max="95"
             value={sensitivity}
             onChange={(e) => setSensitivity(Number(e.target.value))}
+            onMouseUp={handleSensitivityCommit}
+            onTouchEnd={handleSensitivityCommit}
+            onKeyUp={handleSensitivityCommit}
             className="w-full accent-rose-500"
           />
 

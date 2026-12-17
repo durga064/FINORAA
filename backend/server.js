@@ -1,413 +1,944 @@
 import express from 'express';
 import cors from 'cors';
-import fs from 'fs';
 import path from 'path';
+import crypto from 'crypto';
 import { fileURLToPath } from 'url';
+import { createDatabaseStore, DatabaseError } from './src/database.js';
+import { evaluateAnomaly } from './src/anomaly.js';
+import { generateAIResponse } from './src/ai.js';
+import {
+  calculateDashboard,
+  reconcileBudgets,
+  recalculateGoalProjections,
+  filterTransactionsForReport,
+  calculateDebtPosition,
+  sumMoney,
+  toMinorUnit,
+  toMajorUnit
+} from './src/financial.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const DATA_FILE = path.join(__dirname, 'data', 'db.json');
+const SEED_FILE = path.join(__dirname, 'data', 'seed.json');
+const RUNTIME_FILE = path.join(__dirname, 'data', 'db.json');
+const store = createDatabaseStore({ seedFile: SEED_FILE, runtimeFile: RUNTIME_FILE });
 
 const app = express();
-app.use(cors());
-app.use(express.json());
+const configuredOrigins = (process.env.CORS_ORIGINS || 'http://localhost:5180,http://127.0.0.1:5180')
+  .split(',')
+  .map(origin => origin.trim())
+  .filter(Boolean);
 
-// Helper to load DB
-function loadDB() {
-  try {
-    const raw = fs.readFileSync(DATA_FILE, 'utf8');
-    return JSON.parse(raw);
-  } catch (err) {
-    console.error('Error reading db.json:', err);
-    return {};
+app.use(cors({
+  origin(origin, callback) {
+    if (!origin || configuredOrigins.includes(origin)) return callback(null, true);
+    return callback(new Error('Origin is not allowed'));
+  },
+  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']
+}));
+app.use(express.json({ limit: '100kb' }));
+
+class ApiError extends Error {
+  constructor(status, message, code = 'BAD_REQUEST', details) {
+    super(message);
+    this.status = status;
+    this.code = code;
+    this.details = details;
   }
 }
 
-// Helper to save DB
-function saveDB(data) {
-  try {
-    fs.writeFileSync(DATA_FILE, JSON.stringify(data, null, 2), 'utf8');
-  } catch (err) {
-    console.error('Error writing db.json:', err);
-  }
+function isFinitePositiveAmount(value) {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0;
 }
 
-// ML Anomaly Detector (Isolation Forest / Statistical Outlier Scoring Engine)
-function evaluateAnomaly(transaction, history) {
-  const amount = Number(transaction.amount);
-  const expenseTx = history.filter(t => t.type === 'expense' && !t.isAnomalous);
-  
-  if (expenseTx.length === 0) {
-    return { isAnomalous: amount > 25000, riskScore: amount > 25000 ? 85 : 10, riskLevel: amount > 25000 ? 'High' : 'Low' };
+function requireString(value, field) {
+  if (typeof value !== 'string' || !value.trim()) {
+    throw new ApiError(400, `${field} is required`, 'VALIDATION_ERROR', { field });
   }
-  
-  const amounts = expenseTx.map(t => t.amount);
-  const mean = amounts.reduce((a, b) => a + b, 0) / amounts.length;
-  const variance = amounts.reduce((a, b) => a + Math.pow(b - mean, 2), 0) / amounts.length;
-  const stdDev = Math.sqrt(variance) || 1000;
-  
-  const zScore = (amount - mean) / stdDev;
-  const isHighAmount = amount > mean * 4 || zScore > 3.0;
-  
-  let riskScore = Math.min(99, Math.max(5, Math.round(zScore * 20 + 20)));
-  if (amount > 50000) riskScore = Math.max(riskScore, 92);
-  
-  let riskLevel = 'Low';
-  if (riskScore >= 85) riskLevel = 'Critical';
-  else if (riskScore >= 70) riskLevel = 'High';
-  else if (riskScore >= 45) riskLevel = 'Medium';
+  return value.trim();
+}
 
-  return {
-    isAnomalous: isHighAmount || riskScore >= 70,
-    riskScore,
-    riskLevel,
-    mean: Math.round(mean),
-    ratio: (amount / (mean || 1)).toFixed(1)
+function requireAmount(value, field = 'amount') {
+  if (!isFinitePositiveAmount(value)) {
+    throw new ApiError(400, `${field} must be a positive finite number`, 'VALIDATION_ERROR', { field });
+  }
+  return toMajorUnit(toMinorUnit(value));
+}
+
+function requireNonNegativeAmount(value, field) {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+    throw new ApiError(400, `${field} must be a non-negative finite number`, 'VALIDATION_ERROR', { field });
+  }
+  return toMajorUnit(toMinorUnit(value));
+}
+
+function requireDate(value, field = 'date') {
+  if (typeof value !== 'string' || !value.trim() || Number.isNaN(new Date(value).getTime())) {
+    throw new ApiError(400, `${field} must be a valid date`, 'VALIDATION_ERROR', { field });
+  }
+  return value;
+}
+
+function requireJsonBody(req) {
+  if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
+    throw new ApiError(400, 'Request body must be a JSON object', 'VALIDATION_ERROR');
+  }
+  if (Object.keys(req.body).length === 0) {
+    throw new ApiError(400, 'Request body must contain at least one field', 'VALIDATION_ERROR');
+  }
+  return req.body;
+}
+
+const TRANSACTION_TYPES = new Set(['income', 'expense']);
+const TRANSACTION_CATEGORIES = new Set([
+  'Food', 'Transport', 'Shopping', 'Entertainment', 'Bills', 'Healthcare',
+  'Education', 'Rent', 'Travel', 'Salary', 'Freelance', 'Subscription', 'Other'
+]);
+
+function requireTransaction(body, { requireMerchant = true } = {}) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    throw new ApiError(400, 'Request body must be a JSON object', 'VALIDATION_ERROR');
+  }
+  if (requireMerchant) requireString(body.merchant, 'merchant');
+  if (!TRANSACTION_TYPES.has(body.type)) {
+    throw new ApiError(400, 'type must be "income" or "expense"', 'VALIDATION_ERROR', { field: 'type' });
+  }
+  if (!TRANSACTION_CATEGORIES.has(body.category)) {
+    throw new ApiError(400, 'category is not valid', 'VALIDATION_ERROR', { field: 'category' });
+  }
+  requireAmount(body.amount);
+  if (body.date) requireDate(body.date);
+  return body;
+}
+
+function withDerivedData(db) {
+  if (!Array.isArray(db.goalContributions)) db.goalContributions = [];
+  if (!Array.isArray(db.debtLoans)) db.debtLoans = [];
+  if (!Array.isArray(db.debtCreditCards)) db.debtCreditCards = [];
+  if (!Array.isArray(db.debtReceivables)) db.debtReceivables = [];
+  if (!Array.isArray(db.debtBorrowed)) db.debtBorrowed = [];
+  if (!db.settings || typeof db.settings !== 'object') db.settings = { anomalySensitivity: 85 };
+  reconcileBudgets(db);
+  recalculateGoalProjections(db);
+  return db;
+}
+
+function persist(db) {
+  withDerivedData(db);
+  return store.write(db);
+}
+
+function readDb() {
+  return withDerivedData(store.read());
+}
+
+function uniqueId(prefix) {
+  return `${prefix}_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+}
+
+function addTransaction(db, body, options = {}) {
+  requireTransaction(body);
+  const idempotencyKey = body.idempotencyKey || options.idempotencyKey;
+  if (idempotencyKey) {
+    const existing = db.transactions.find(transaction => transaction.idempotencyKey === idempotencyKey);
+    if (existing) return { transaction: existing, duplicate: true };
+  }
+
+  const transaction = {
+    id: options.id || uniqueId('tx'),
+    date: body.date || new Date().toISOString(),
+    merchant: body.merchant.trim(),
+    amount: requireAmount(body.amount),
+    type: body.type,
+    category: body.category,
+    paymentMethod: typeof body.paymentMethod === 'string' && body.paymentMethod.trim()
+      ? body.paymentMethod.trim()
+      : 'Unknown',
+    description: typeof body.description === 'string' ? body.description.trim() : '',
+    isAnomalous: false,
+    recognizedStatus: 'Unknown'
   };
+  if (idempotencyKey) transaction.idempotencyKey = idempotencyKey;
+  if (body.billId) transaction.billId = body.billId;
+
+  const result = evaluateAnomaly(
+    transaction,
+    db.transactions,
+    db.settings?.anomalySensitivity || 85
+  );
+  transaction.isAnomalous = result.isAnomalous;
+  transaction.riskScore = result.riskScore;
+  transaction.riskLevel = result.riskLevel;
+
+  if (result.isAnomalous) {
+    db.anomalies.unshift({
+      id: uniqueId('anom'),
+      transactionId: transaction.id,
+      merchant: transaction.merchant,
+      amount: transaction.amount,
+      riskScore: result.riskScore,
+      riskLevel: result.riskLevel,
+      flaggedAt: new Date().toISOString(),
+      reason: result.reasons.join(' '),
+      recommendedAction: 'Review the transaction and mark it as recognized or resolved if legitimate.',
+      status: 'Action Required',
+      detectionMethod: result.method
+    });
+  }
+
+  db.transactions.unshift(transaction);
+  if (transaction.type === 'income') {
+    db.user.totalBalance = toMajorUnit(toMinorUnit(db.user.totalBalance) + toMinorUnit(transaction.amount));
+  } else {
+    db.user.totalBalance = toMajorUnit(toMinorUnit(db.user.totalBalance) - toMinorUnit(transaction.amount));
+  }
+  persist(db);
+  return { transaction, duplicate: false };
 }
 
-// AI Financial Context Engine
-function generateAIResponse(userMessage, db) {
-  const msg = userMessage.toLowerCase();
-  const income = db.user.monthlyIncome || 45000;
-  const totalBalance = db.user.totalBalance || 82450;
-  const spentFood = db.budgets.find(b => b.category === 'Food')?.spent || 4700;
-  const foodBudget = db.budgets.find(b => b.category === 'Food')?.planned || 5000;
-  const macbookGoal = db.goals.find(g => g.title.includes('MacBook')) || db.goals[0];
-  const totalBillsUpcoming = db.bills.filter(b => b.status === 'Upcoming').reduce((sum, b) => sum + b.amount, 0);
-  const criticalAnomalies = db.anomalies.filter(a => a.riskLevel === 'Critical' || a.riskLevel === 'High');
-
-  // Question 1: EMI affordability
-  if (msg.includes('emi') || msg.includes('afford')) {
-    const emiMatch = msg.match(/\d+[\d,]*/);
-    const requestedEMI = emiMatch ? parseInt(emiMatch[0].replace(/,/g, '')) : 10000;
-    const existingBills = totalBillsUpcoming;
-    const estimatedDiscretionary = 8500;
-    const netDisposable = income - (existingBills + estimatedDiscretionary);
-
-    if (requestedEMI > netDisposable) {
-      return {
-        answer: `Based on your current monthly income of ₹${income.toLocaleString('en-IN')}, existing commitments of ₹${existingBills.toLocaleString('en-IN')}, and average discretionary spending of ₹${estimatedDiscretionary.toLocaleString('en-IN')}, taking on a **₹${requestedEMI.toLocaleString('en-IN')} EMI** would leave very limited buffer (only ₹${Math.max(0, netDisposable - requestedEMI).toLocaleString('en-IN')} remaining).\n\n` +
-          `**Impact on Goals:**\n` +
-          `• Your **${macbookGoal ? macbookGoal.title : 'MacBook'}** target (₹${macbookGoal ? macbookGoal.targetAmount.toLocaleString('en-IN') : '60,000'}) would be delayed by approximately **18 to 24 days**.\n\n` +
-          `**Finova AI Recommendation:**\n` +
-          `• Target an EMI below **₹${Math.round(netDisposable * 0.6).toLocaleString('en-IN')}** or extend your purchase timeline by 2 months to protect your emergency savings buffer.`,
-        dataSummary: {
-          monthlyIncome: income,
-          existingCommitments: existingBills,
-          netDisposable: netDisposable,
-          requestedEMI: requestedEMI,
-          recommendedMaxEMI: Math.round(netDisposable * 0.6)
+app.get('/api/user', (_req, res) => res.json(readDb().user));
+app.patch('/api/user', (req, res) => {
+  if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
+    throw new ApiError(400, 'Request body must be a JSON object', 'VALIDATION_ERROR');
+  }
+  if (Object.keys(req.body).length === 0) {
+    throw new ApiError(400, 'At least one editable profile field is required', 'VALIDATION_ERROR');
+  }
+  for (const field of ['totalBalance', 'savingsRate']) {
+    if (Object.prototype.hasOwnProperty.call(req.body, field)) {
+      throw new ApiError(400, `${field} is derived from backend financial data and cannot be set directly`, 'VALIDATION_ERROR', { field });
+    }
+  }
+  const db = readDb();
+  const allowed = ['name', 'email', 'monthlyIncome'];
+  for (const key of allowed) {
+    if (Object.prototype.hasOwnProperty.call(req.body, key)) {
+      if (['monthlyIncome', 'totalBalance', 'savingsRate'].includes(key)) {
+        const value = Number(req.body[key]);
+        if (!Number.isFinite(value) || value < 0) {
+          throw new ApiError(400, `${key} must be a non-negative finite number`, 'VALIDATION_ERROR', { field: key });
         }
-      };
-    } else {
-      return {
-        answer: `Good news! A **₹${requestedEMI.toLocaleString('en-IN')} EMI** is comfortably within your financial capacity.\n\n` +
-          `• **Monthly Income:** ₹${income.toLocaleString('en-IN')}\n` +
-          `• **Existing Fixed Commitments:** ₹${existingBills.toLocaleString('en-IN')}\n` +
-          `• **Remaining Disposable Cashflow:** ₹${(netDisposable - requestedEMI).toLocaleString('en-IN')}\n\n` +
-          `Your goal progress remains healthy with minimal impact on your emergency reserve.`,
-        dataSummary: { monthlyIncome: income, requestedEMI }
-      };
+        db.user[key] = key === 'savingsRate' ? value : toMajorUnit(toMinorUnit(value));
+      } else {
+        db.user[key] = requireString(req.body[key], key);
+      }
     }
   }
-
-  // Question 2: Laptop / Goal tracking
-  if (msg.includes('laptop') || msg.includes('macbook') || msg.includes('goal')) {
-    const current = macbookGoal ? macbookGoal.currentAmount : 23500;
-    const target = macbookGoal ? macbookGoal.targetAmount : 60000;
-    const remaining = target - current;
-    const foodOverspend = spentFood - (foodBudget * 0.8);
-
-    return {
-      answer: `Here is the live status for your **${macbookGoal ? macbookGoal.title : 'MacBook Air M3'}** goal:\n\n` +
-        `• **Target Amount:** ₹${target.toLocaleString('en-IN')}\n` +
-        `• **Saved So Far:** ₹${current.toLocaleString('en-IN')} (${((current/target)*100).toFixed(1)}%)\n` +
-        `• **Remaining:** ₹${remaining.toLocaleString('en-IN')}\n` +
-        `• **Required Monthly Saving:** ₹6,083/month for 6 months\n\n` +
-        `⚠️ **Connected Risk Analysis:**\n` +
-        `Your Food & Dining spending (currently at ₹${spentFood.toLocaleString('en-IN')} of ₹${foodBudget.toLocaleString('en-IN')} budget) has absorbed surplus savings. If this spending pace continues, your laptop target will be delayed by **12 days** (projected completion: March 13, 2027 instead of March 1, 2027).\n\n` +
-        `💡 **Action Step:** Capping dining out by ₹1,200 this month will bring your goal back on target date!`,
-      dataSummary: { goalTitle: macbookGoal?.title, progress: `${((current/target)*100).toFixed(1)}%`, delayDays: 12 }
-    };
-  }
-
-  // Question 3: Where am I spending the most / Category analysis
-  if (msg.includes('spending') || msg.includes('where') || msg.includes('category') || msg.includes('most')) {
-    const sortedBudgets = [...db.budgets].sort((a, b) => b.spent - a.spent);
-    const topCat = sortedBudgets[0];
-    const secondCat = sortedBudgets[1];
-
-    return {
-      answer: `Here is your highest spending breakdown for the current cycle:\n\n` +
-        `1. **${topCat.category}:** ₹${topCat.spent.toLocaleString('en-IN')} (${Math.round((topCat.spent/topCat.planned)*100)}% of ₹${topCat.planned.toLocaleString('en-IN')} limit) — ⚠️ *High pressure*\n` +
-        `2. **${secondCat.category}:** ₹${secondCat.spent.toLocaleString('en-IN')} (${Math.round((secondCat.spent/secondCat.planned)*100)}% of ₹${secondCat.planned.toLocaleString('en-IN')} limit)\n` +
-        `3. **Shopping:** ₹3,400 (57% of limit)\n\n` +
-        `**Key Observation:** Food & Dining increased by **32%** compared to last month (driven by Swiggy & restaurant orders). Trimming ₹800/month from food delivery will boost your savings rate from 24.5% to 26.2%.`,
-      dataSummary: { topCategory: topCat.category, topSpent: topCat.spent }
-    };
-  }
-
-  // Question 4: Unusual / Anomaly transactions
-  if (msg.includes('unusual') || msg.includes('anomaly') || msg.includes('fraud') || msg.includes('suspicious')) {
-    if (criticalAnomalies.length > 0) {
-      const topAnom = criticalAnomalies[0];
-      return {
-        answer: `🚨 **Finova Transaction Anomaly Alert:**\n\n` +
-          `Our scikit-learn Isolation Forest ML detector flagged **${criticalAnomalies.length} suspicious transaction(s)** in your account:\n\n` +
-          `• **Merchant:** ${topAnom.merchant}\n` +
-          `• **Amount:** ₹${topAnom.amount.toLocaleString('en-IN')}\n` +
-          `• **Risk Score:** ${topAnom.riskScore}/100 [${topAnom.riskLevel.toUpperCase()}]\n` +
-          `• **Detection Reason:** ${topAnom.reason}\n\n` +
-          `**Recommended Immediate Action:** ${topAnom.recommendedAction}`,
-        dataSummary: { anomaliesDetected: criticalAnomalies.length, highestRisk: topAnom.riskScore }
-      };
-    } else {
-      return {
-        answer: `All transactions are currently within normal variance. No high-risk anomalies detected in your recent transaction history.`,
-        dataSummary: { anomaliesDetected: 0 }
-      };
-    }
-  }
-
-  // Default General AI Advice
-  return {
-    answer: `Here is a summary of your financial health based on live data:\n\n` +
-      `• **Financial Health Score:** ${db.healthScore.score}/100 (${db.healthScore.grade})\n` +
-      `• **Total Liquid Balance:** ₹${totalBalance.toLocaleString('en-IN')}\n` +
-      `• **Monthly Income:** ₹${income.toLocaleString('en-IN')}\n` +
-      `• **Active Budget Alerts:** Food & Dining is at 94% limit.\n` +
-      `• **Upcoming Bills:** ${db.bills.filter(b => b.status === 'Upcoming').length} bills totaling ₹${totalBillsUpcoming.toLocaleString('en-IN')}.\n\n` +
-      `How else can I assist you with your budget, goals, or upcoming payments?`,
-    dataSummary: { healthScore: db.healthScore.score, totalBalance }
-  };
-}
-
-// API Routes
-
-// User Profile & Health Score
-app.get('/api/user', (req, res) => {
-  const db = loadDB();
+  persist(db);
   res.json(db.user);
 });
 
-app.get('/api/health-score', (req, res) => {
-  const db = loadDB();
-  res.json(db.healthScore);
-});
+app.get('/api/health-score', (_req, res) => res.json(readDb().healthScore));
+app.get('/api/dashboard', (_req, res) => res.json(calculateDashboard(readDb())));
 
-// Transactions CRUD
-app.get('/api/transactions', (req, res) => {
-  const db = loadDB();
-  res.json(db.transactions);
-});
-
-app.post('/api/transactions', (req, res) => {
-  const db = loadDB();
-  const newTx = req.body;
-  newTx.id = 'tx_' + Date.now();
-  newTx.date = newTx.date || new Date().toISOString();
-  
-  // Evaluate anomaly ML
-  const mlResult = evaluateAnomaly(newTx, db.transactions);
-  newTx.isAnomalous = mlResult.isAnomalous;
-  if (mlResult.isAnomalous) {
-    newTx.riskScore = mlResult.riskScore;
-    newTx.riskLevel = mlResult.riskLevel;
-    
-    // Add anomaly record
-    const newAnom = {
-      id: 'anom_' + Date.now(),
-      transactionId: newTx.id,
-      merchant: newTx.merchant,
-      amount: newTx.amount,
-      riskScore: mlResult.riskScore,
-      riskLevel: mlResult.riskLevel,
-      flaggedAt: new Date().toISOString(),
-      reason: `Transaction amount of ₹${Number(newTx.amount).toLocaleString('en-IN')} is ${mlResult.ratio}x higher than historical average expense.`,
-      recommendedAction: 'Review transaction with bank or mark as recognized.',
-      status: 'Action Required'
-    };
-    db.anomalies.unshift(newAnom);
+app.get('/api/reports/:period', (req, res) => {
+  const period = req.params.period;
+  if (!['monthly', 'quarterly', 'yearly'].includes(period)) {
+    throw new ApiError(400, 'period must be monthly, quarterly, or yearly', 'VALIDATION_ERROR', { field: 'period' });
   }
-  
-  // Update budget spent if expense
-  if (newTx.type === 'expense' && newTx.category) {
-    const budget = db.budgets.find(b => b.category.toLowerCase().includes(newTx.category.toLowerCase()));
-    if (budget) {
-      budget.spent += Number(newTx.amount);
+  if (req.query.date) {
+    const reference = new Date(req.query.date);
+    if (Number.isNaN(reference.getTime())) {
+      throw new ApiError(400, 'date must be a valid ISO date', 'VALIDATION_ERROR', { field: 'date' });
     }
   }
+  const db = readDb();
+  const report = filterTransactionsForReport(db.transactions, period, req.query.date);
+  const incomeCents = report.transactions
+    .filter(transaction => transaction.type === 'income')
+    .reduce((sum, transaction) => sum + toMinorUnit(transaction.amount), 0);
+  const expenseCents = report.transactions
+    .filter(transaction => transaction.type === 'expense')
+    .reduce((sum, transaction) => sum + toMinorUnit(transaction.amount), 0);
 
-  db.transactions.unshift(newTx);
-  saveDB(db);
-  res.status(201).json(newTx);
+  res.json({
+    period,
+    startDate: report.startDate,
+    endDateExclusive: report.endDateExclusive,
+    transactions: report.transactions,
+    totalIncome: toMajorUnit(incomeCents),
+    totalExpense: toMajorUnit(expenseCents),
+    netSavings: toMajorUnit(incomeCents - expenseCents),
+    budgets: db.budgets,
+    goals: db.goals
+  });
+});
+
+app.get('/api/transactions', (_req, res) => res.json(readDb().transactions));
+app.post('/api/transactions', (req, res) => {
+  const db = readDb();
+  const result = addTransaction(db, req.body, { idempotencyKey: req.get('Idempotency-Key') });
+  res.status(result.duplicate ? 200 : 201).json(result.transaction);
+});
+
+app.put('/api/transactions/:id', (req, res) => {
+  const db = readDb();
+  requireTransaction(req.body);
+  const index = db.transactions.findIndex(transaction => transaction.id === req.params.id);
+  if (index === -1) throw new ApiError(404, 'Transaction not found', 'NOT_FOUND');
+
+  const existing = db.transactions[index];
+  if (existing.billId) {
+    throw new ApiError(409, 'Bill payment transactions cannot be edited directly', 'CONFLICT');
+  }
+
+  if (existing.type === 'income') {
+    db.user.totalBalance = toMajorUnit(toMinorUnit(db.user.totalBalance) - toMinorUnit(existing.amount));
+  } else {
+    db.user.totalBalance = toMajorUnit(toMinorUnit(db.user.totalBalance) + toMinorUnit(existing.amount));
+  }
+
+  db.transactions[index] = {
+    ...existing,
+    date: req.body.date ? requireDate(req.body.date) : existing.date,
+    merchant: req.body.merchant.trim(),
+    amount: requireAmount(req.body.amount),
+    type: req.body.type,
+    category: req.body.category,
+    paymentMethod: typeof req.body.paymentMethod === 'string' && req.body.paymentMethod.trim()
+      ? req.body.paymentMethod.trim()
+      : existing.paymentMethod,
+    description: typeof req.body.description === 'string' ? req.body.description.trim() : existing.description
+  };
+
+  const result = evaluateAnomaly(
+    db.transactions[index],
+    db.transactions.filter(transaction => transaction.id !== existing.id),
+    db.settings?.anomalySensitivity || 85
+  );
+  db.transactions[index].isAnomalous = result.isAnomalous;
+  db.transactions[index].riskScore = result.riskScore;
+  db.transactions[index].riskLevel = result.riskLevel;
+
+  db.anomalies = db.anomalies.filter(alert => alert.transactionId !== existing.id);
+  if (result.isAnomalous) {
+    db.anomalies.unshift({
+      id: uniqueId('anom'),
+      transactionId: existing.id,
+      merchant: db.transactions[index].merchant,
+      amount: db.transactions[index].amount,
+      riskScore: result.riskScore,
+      riskLevel: result.riskLevel,
+      flaggedAt: new Date().toISOString(),
+      reason: result.reasons.join(' '),
+      recommendedAction: 'Review the transaction and mark it as recognized or resolved if legitimate.',
+      status: 'Action Required',
+      detectionMethod: result.method
+    });
+  }
+
+  if (db.transactions[index].type === 'income') {
+    db.user.totalBalance = toMajorUnit(toMinorUnit(db.user.totalBalance) + toMinorUnit(db.transactions[index].amount));
+  } else {
+    db.user.totalBalance = toMajorUnit(toMinorUnit(db.user.totalBalance) - toMinorUnit(db.transactions[index].amount));
+  }
+  persist(db);
+  res.json(db.transactions[index]);
 });
 
 app.delete('/api/transactions/:id', (req, res) => {
-  const db = loadDB();
-  db.transactions = db.transactions.filter(t => t.id !== req.params.id);
-  db.anomalies = db.anomalies.filter(a => a.transactionId !== req.params.id);
-  saveDB(db);
+  const db = readDb();
+  const transaction = db.transactions.find(item => item.id === req.params.id);
+  if (!transaction) throw new ApiError(404, 'Transaction not found', 'NOT_FOUND');
+  if (transaction.billId) {
+    throw new ApiError(409, 'Bill payment transactions cannot be deleted directly', 'CONFLICT');
+  }
+
+  if (transaction.type === 'income') {
+    db.user.totalBalance = toMajorUnit(toMinorUnit(db.user.totalBalance) - toMinorUnit(transaction.amount));
+  } else {
+    db.user.totalBalance = toMajorUnit(toMinorUnit(db.user.totalBalance) + toMinorUnit(transaction.amount));
+  }
+  db.transactions = db.transactions.filter(item => item.id !== req.params.id);
+  db.anomalies = db.anomalies.filter(alert => alert.transactionId !== req.params.id);
+  persist(db);
   res.json({ success: true, id: req.params.id });
 });
 
-// Budgets
-app.get('/api/budgets', (req, res) => {
-  const db = loadDB();
-  res.json(db.budgets);
-});
-
+app.get('/api/budgets', (_req, res) => res.json(readDb().budgets));
 app.post('/api/budgets', (req, res) => {
-  const db = loadDB();
-  const newBudget = req.body;
-  newBudget.id = 'b_' + Date.now();
-  newBudget.spent = newBudget.spent || 0;
-  db.budgets.push(newBudget);
-  saveDB(db);
-  res.status(201).json(newBudget);
+  requireJsonBody(req);
+  const db = readDb();
+  requireString(req.body.category, 'category');
+  const planned = requireAmount(req.body.planned, 'planned');
+  if (db.budgets.some(budget => budget.category.toLowerCase() === req.body.category.trim().toLowerCase())) {
+    throw new ApiError(409, 'A budget for this category already exists', 'CONFLICT');
+  }
+  const budget = {
+    id: uniqueId('b'),
+    category: req.body.category.trim(),
+    planned,
+    spent: 0,
+    icon: typeof req.body.icon === 'string' ? req.body.icon : undefined,
+    color: typeof req.body.color === 'string' ? req.body.color : undefined
+  };
+  db.budgets.push(budget);
+  persist(db);
+  res.status(201).json(budget);
 });
 
-// Auto-suggest budget allocations based on 50/30/20 rule
 app.post('/api/budgets/auto-suggest', (req, res) => {
-  const { monthlyIncome } = req.body;
-  const inc = Number(monthlyIncome) || 45000;
-
-  const suggestions = [
-    { category: 'Rent & Utilities', planned: Math.round(inc * 0.30), icon: 'Home', color: 'sky' },
-    { category: 'Food & Dining', planned: Math.round(inc * 0.15), icon: 'Utensils', color: 'amber' },
-    { category: 'Emergency & Savings', planned: Math.round(inc * 0.20), icon: 'ShieldCheck', color: 'emerald' },
-    { category: 'Shopping & Leisure', planned: Math.round(inc * 0.15), icon: 'ShoppingBag', color: 'indigo' },
-    { category: 'Transport', planned: Math.round(inc * 0.10), icon: 'Car', color: 'emerald' },
-    { category: 'Entertainment', planned: Math.round(inc * 0.10), icon: 'Film', color: 'purple' }
-  ];
-
-  res.json(suggestions);
+  requireJsonBody(req);
+  const income = requireAmount(req.body.monthlyIncome, 'monthlyIncome');
+  res.json([
+    { category: 'Rent & Utilities', planned: toMajorUnit(toMinorUnit(income) * 0.30), icon: 'Home', color: 'sky' },
+    { category: 'Food & Dining', planned: toMajorUnit(toMinorUnit(income) * 0.15), icon: 'Utensils', color: 'amber' },
+    { category: 'Emergency & Savings', planned: toMajorUnit(toMinorUnit(income) * 0.20), icon: 'ShieldCheck', color: 'emerald' },
+    { category: 'Shopping & Leisure', planned: toMajorUnit(toMinorUnit(income) * 0.15), icon: 'ShoppingBag', color: 'indigo' },
+    { category: 'Transport', planned: toMajorUnit(toMinorUnit(income) * 0.10), icon: 'Car', color: 'emerald' },
+    { category: 'Entertainment', planned: toMajorUnit(toMinorUnit(income) * 0.10), icon: 'Film', color: 'purple' }
+  ]);
 });
 
-// Bills & EMIs
-app.get('/api/bills', (req, res) => {
-  const db = loadDB();
-  res.json(db.bills);
-});
-
+app.get('/api/bills', (_req, res) => res.json(readDb().bills));
 app.post('/api/bills', (req, res) => {
-  const db = loadDB();
-  const newBill = req.body;
-  newBill.id = 'bill_' + Date.now();
-  newBill.status = newBill.status || 'Upcoming';
-  db.bills.push(newBill);
-  saveDB(db);
-  res.status(201).json(newBill);
+  requireJsonBody(req);
+  const db = readDb();
+  const name = requireString(req.body.name, 'name');
+  const amount = requireAmount(req.body.amount);
+  const dueDate = requireDate(req.body.dueDate, 'dueDate');
+  const category = typeof req.body.category === 'string' && req.body.category.trim()
+    ? req.body.category.trim()
+    : 'Bills';
+  const bill = {
+    id: uniqueId('bill'),
+    name,
+    amount,
+    dueDate,
+    status: 'Upcoming',
+    category,
+    autoPay: Boolean(req.body.autoPay)
+  };
+  db.bills.push(bill);
+  persist(db);
+  res.status(201).json(bill);
 });
 
 app.post('/api/bills/:id/pay', (req, res) => {
-  const db = loadDB();
-  const bill = db.bills.find(b => b.id === req.params.id);
-  if (bill) {
-    bill.status = 'Paid';
-    // Record expense transaction
-    db.transactions.unshift({
-      id: 'tx_' + Date.now(),
-      date: new Date().toISOString(),
-      merchant: bill.name,
-      amount: bill.amount,
-      type: 'expense',
-      category: bill.category || 'Bills',
-      paymentMethod: 'Auto-Debit',
-      description: `Bill Payment: ${bill.name}`,
-      isAnomalous: false
-    });
-    saveDB(db);
-    return res.json({ success: true, bill });
+  const db = readDb();
+  const bill = db.bills.find(item => item.id === req.params.id);
+  if (!bill) throw new ApiError(404, 'Bill not found', 'NOT_FOUND');
+
+  if (bill.status === 'Paid') {
+    const existing = db.transactions.find(transaction => transaction.billId === bill.id);
+    return res.json({ success: true, bill, transaction: existing || null, duplicate: true });
   }
-  res.status(404).json({ error: 'Bill not found' });
+
+  const paymentIdempotencyKey = `bill-payment:${bill.id}`;
+  const billCategoryMap = {
+    EMI: 'Bills',
+    Utilities: 'Bills',
+    Insurance: 'Bills',
+    Bills: 'Bills',
+    Rent: 'Rent',
+    Subscription: 'Subscription',
+    Other: 'Other'
+  };
+  const transactionCategory = billCategoryMap[bill.category] || 'Bills';
+  const result = addTransaction(db, {
+    merchant: bill.name,
+    amount: bill.amount,
+    type: 'expense',
+    category: transactionCategory,
+    paymentMethod: 'Auto-Debit',
+    description: `Bill Payment: ${bill.name}`,
+    date: new Date().toISOString(),
+    billId: bill.id
+  }, { idempotencyKey: paymentIdempotencyKey });
+
+  bill.status = 'Paid';
+  persist(db);
+  res.json({ success: true, bill, transaction: result.transaction, duplicate: false });
 });
 
-// Goals
-app.get('/api/goals', (req, res) => {
-  const db = loadDB();
-  res.json(db.goals);
-});
-
+app.get('/api/goals', (_req, res) => res.json(readDb().goals));
 app.post('/api/goals', (req, res) => {
-  const db = loadDB();
-  const newGoal = req.body;
-  newGoal.id = 'g_' + Date.now();
-  newGoal.currentAmount = Number(newGoal.currentAmount) || 0;
-  newGoal.projectedDelayDays = 0;
-  db.goals.push(newGoal);
-  saveDB(db);
-  res.status(201).json(newGoal);
+  requireJsonBody(req);
+  const db = readDb();
+  const title = requireString(req.body.title, 'title');
+  const targetAmount = requireAmount(req.body.targetAmount, 'targetAmount');
+  const currentAmount = req.body.currentAmount == null ? 0 : Number(req.body.currentAmount);
+  if (!Number.isFinite(currentAmount) || currentAmount < 0) {
+    throw new ApiError(400, 'currentAmount must be a non-negative finite number', 'VALIDATION_ERROR', { field: 'currentAmount' });
+  }
+  if (currentAmount > targetAmount) throw new ApiError(400, 'currentAmount cannot exceed targetAmount', 'VALIDATION_ERROR');
+  const goal = {
+    id: uniqueId('g'),
+    title,
+    targetAmount,
+    currentAmount,
+    deadline: requireDate(req.body.deadline, 'deadline'),
+    category: typeof req.body.category === 'string' && req.body.category.trim() ? req.body.category.trim() : 'Other',
+    icon: typeof req.body.icon === 'string' ? req.body.icon : undefined,
+    projectedDelayDays: 0,
+    delayReason: null
+  };
+  db.goals.push(goal);
+  persist(db);
+  res.status(201).json(goal);
 });
 
-// Contribute savings to an existing goal
 app.post('/api/goals/:id/contribute', (req, res) => {
-  const db = loadDB();
-  const goal = db.goals.find(g => g.id === req.params.id);
-  if (!goal) return res.status(404).json({ error: 'Goal not found' });
-
-  const amount = Number(req.body.amount);
-  if (!amount || amount <= 0) return res.status(400).json({ error: 'Invalid contribution amount' });
-
-  goal.currentAmount = Math.min(goal.currentAmount + amount, goal.targetAmount);
-  saveDB(db);
-  res.json(goal);
+  if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
+    throw new ApiError(400, 'Request body must be a JSON object', 'VALIDATION_ERROR');
+  }
+  const db = readDb();
+  const goal = db.goals.find(item => item.id === req.params.id);
+  if (!goal) throw new ApiError(404, 'Goal not found', 'NOT_FOUND');
+  const amount = requireAmount(req.body.amount, 'amount');
+  const idempotencyKey = req.body.idempotencyKey || req.get('Idempotency-Key');
+  if (idempotencyKey) {
+    const existing = db.goalContributions.find(contribution =>
+      contribution.idempotencyKey === idempotencyKey);
+    if (existing) {
+      if (existing.goalId !== goal.id || toMinorUnit(existing.amount) !== toMinorUnit(amount)) {
+        throw new ApiError(
+          409,
+          'Idempotency key was already used for a different contribution',
+          'IDEMPOTENCY_CONFLICT',
+          { idempotencyKey }
+        );
+      }
+      return res.json({ ...goal, contribution: existing, duplicate: true });
+    }
+  }
+  const remainingCents = toMinorUnit(goal.targetAmount) - toMinorUnit(goal.currentAmount);
+  if (toMinorUnit(amount) > remainingCents) {
+    throw new ApiError(400, 'Contribution exceeds the remaining goal amount', 'VALIDATION_ERROR');
+  }
+  const contributionCents = toMinorUnit(amount);
+  if (toMinorUnit(db.user.totalBalance) < contributionCents) {
+    throw new ApiError(400, 'Contribution exceeds the available liquid balance', 'VALIDATION_ERROR');
+  }
+  db.user.totalBalance = toMajorUnit(toMinorUnit(db.user.totalBalance) - contributionCents);
+  goal.currentAmount = toMajorUnit(toMinorUnit(goal.currentAmount) + toMinorUnit(amount));
+  const contribution = {
+    id: uniqueId('goal_contribution'),
+    goalId: goal.id,
+    amount,
+    contributedAt: new Date().toISOString(),
+    ...(idempotencyKey ? { idempotencyKey } : {})
+  };
+  db.goalContributions.unshift(contribution);
+  persist(db);
+  res.json({ ...goal, contribution, duplicate: false });
 });
 
-
-// Anomaly Alerts
-app.get('/api/anomalies', (req, res) => {
-  const db = loadDB();
-  res.json(db.anomalies);
-});
-
+app.get('/api/anomalies', (_req, res) => res.json(readDb().anomalies));
 app.post('/api/anomalies/:id/resolve', (req, res) => {
-  const db = loadDB();
-  const anomaly = db.anomalies.find(a => a.id === req.params.id);
-  if (anomaly) {
-    anomaly.status = 'Resolved';
-    saveDB(db);
-    return res.json({ success: true, anomaly });
+  const db = readDb();
+  const anomaly = db.anomalies.find(item => item.id === req.params.id);
+  if (!anomaly) throw new ApiError(404, 'Anomaly not found', 'NOT_FOUND');
+  anomaly.status = 'Resolved';
+  anomaly.resolvedAt = new Date().toISOString();
+  anomaly.recognizedStatus = 'Safe';
+  const transaction = db.transactions.find(item => item.id === anomaly.transactionId);
+  if (transaction) {
+    transaction.recognizedStatus = 'Safe';
+    transaction.isAnomalous = false;
   }
-  res.status(404).json({ error: 'Anomaly not found' });
+  persist(db);
+  res.json({ success: true, anomaly, transaction });
 });
 
-// AI Chat
+function requireOptionalDate(value, field) {
+  if (value === undefined || value === null || value === '') return undefined;
+  return requireDate(value, field);
+}
+
+function findDebtRecord(db, type, id) {
+  const collections = {
+    loans: 'debtLoans',
+    cards: 'debtCreditCards',
+    lent: 'debtReceivables',
+    borrowed: 'debtBorrowed'
+  };
+  const collection = db[collections[type]];
+  if (!collection) throw new ApiError(400, 'Invalid debt type', 'VALIDATION_ERROR');
+  return { collection, record: collection.find(item => item.id === id) };
+}
+
+function findDebtRepayment(db, idempotencyKey) {
+  if (!idempotencyKey) return null;
+  const collections = [db.debtLoans, db.debtCreditCards, db.debtReceivables, db.debtBorrowed];
+  for (const collection of collections) {
+    for (const record of collection) {
+      const repayment = (record.repaymentHistory || []).find(item => item.idempotencyKey === idempotencyKey);
+      if (repayment) return { record, repayment };
+    }
+  }
+  return null;
+}
+
+app.get('/api/debt', (_req, res) => {
+  const db = readDb();
+  res.json({
+    loans: db.debtLoans,
+    cards: db.debtCreditCards,
+    moneyLent: db.debtReceivables,
+    moneyBorrowed: db.debtBorrowed,
+    summary: calculateDebtPosition(db)
+  });
+});
+
+app.post('/api/debt/loans', (req, res) => {
+  requireJsonBody(req);
+  const db = readDb();
+  const name = requireString(req.body.name, 'name');
+  const lender = requireString(req.body.lender, 'lender');
+  const originalAmount = requireAmount(req.body.originalAmount, 'originalAmount');
+  const currentOutstandingAmount = req.body.currentOutstandingAmount == null
+    ? originalAmount
+    : requireNonNegativeAmount(req.body.currentOutstandingAmount, 'currentOutstandingAmount');
+  if (toMinorUnit(currentOutstandingAmount) > toMinorUnit(originalAmount)) {
+    throw new ApiError(400, 'Current outstanding amount cannot exceed original loan amount', 'VALIDATION_ERROR');
+  }
+  const interestRate = req.body.interestRate == null ? undefined : Number(req.body.interestRate);
+  if (interestRate !== undefined && (!Number.isFinite(interestRate) || interestRate < 0)) {
+    throw new ApiError(400, 'Interest rate must be a non-negative finite number', 'VALIDATION_ERROR');
+  }
+  const record = {
+    id: uniqueId('loan'),
+    name,
+    lender,
+    originalAmount,
+    currentOutstandingAmount,
+    interestRate,
+    emiAmount: req.body.emiAmount == null ? undefined : requireAmount(req.body.emiAmount, 'emiAmount'),
+    nextPaymentDate: requireOptionalDate(req.body.nextPaymentDate, 'nextPaymentDate'),
+    repaymentHistory: []
+  };
+  db.debtLoans.push(record);
+  persist(db);
+  res.status(201).json(record);
+});
+
+app.put('/api/debt/loans/:id', (req, res) => {
+  requireJsonBody(req);
+  const db = readDb();
+  const record = db.debtLoans.find(item => item.id === req.params.id);
+  if (!record) throw new ApiError(404, 'Loan not found', 'NOT_FOUND');
+  if (req.body.name !== undefined) record.name = requireString(req.body.name, 'name');
+  if (req.body.lender !== undefined) record.lender = requireString(req.body.lender, 'lender');
+  if (req.body.originalAmount !== undefined) record.originalAmount = requireAmount(req.body.originalAmount, 'originalAmount');
+  if (req.body.currentOutstandingAmount !== undefined) record.currentOutstandingAmount = requireNonNegativeAmount(req.body.currentOutstandingAmount, 'currentOutstandingAmount');
+  if (toMinorUnit(record.currentOutstandingAmount) > toMinorUnit(record.originalAmount)) {
+    throw new ApiError(400, 'Current outstanding amount cannot exceed original loan amount', 'VALIDATION_ERROR');
+  }
+  if (req.body.interestRate !== undefined) {
+    const value = Number(req.body.interestRate);
+    if (!Number.isFinite(value) || value < 0) throw new ApiError(400, 'Invalid interest rate', 'VALIDATION_ERROR');
+    record.interestRate = value;
+  }
+  if (req.body.emiAmount !== undefined) record.emiAmount = req.body.emiAmount == null ? undefined : requireAmount(req.body.emiAmount, 'emiAmount');
+  if (req.body.nextPaymentDate !== undefined) record.nextPaymentDate = requireOptionalDate(req.body.nextPaymentDate, 'nextPaymentDate');
+  persist(db);
+  res.json(record);
+});
+
+app.delete('/api/debt/loans/:id', (req, res) => {
+  const db = readDb();
+  const index = db.debtLoans.findIndex(item => item.id === req.params.id);
+  if (index === -1) throw new ApiError(404, 'Loan not found', 'NOT_FOUND');
+  db.debtLoans.splice(index, 1);
+  persist(db);
+  res.json({ success: true, id: req.params.id });
+});
+
+app.post('/api/debt/cards', (req, res) => {
+  requireJsonBody(req);
+  const db = readDb();
+  const record = {
+    id: uniqueId('card'),
+    name: requireString(req.body.name, 'name'),
+    outstandingBalance: requireNonNegativeAmount(req.body.outstandingBalance, 'outstandingBalance'),
+    creditLimit: req.body.creditLimit == null ? undefined : requireAmount(req.body.creditLimit, 'creditLimit'),
+    paymentDueDate: requireDate(req.body.paymentDueDate, 'paymentDueDate'),
+    repaymentHistory: []
+  };
+  if (record.creditLimit !== undefined && toMinorUnit(record.outstandingBalance) > toMinorUnit(record.creditLimit)) {
+    throw new ApiError(400, 'Outstanding balance cannot exceed credit limit', 'VALIDATION_ERROR');
+  }
+  db.debtCreditCards.push(record);
+  persist(db);
+  res.status(201).json(record);
+});
+
+app.put('/api/debt/cards/:id', (req, res) => {
+  requireJsonBody(req);
+  const db = readDb();
+  const record = db.debtCreditCards.find(item => item.id === req.params.id);
+  if (!record) throw new ApiError(404, 'Credit card not found', 'NOT_FOUND');
+  if (req.body.name !== undefined) record.name = requireString(req.body.name, 'name');
+  if (req.body.outstandingBalance !== undefined) record.outstandingBalance = requireNonNegativeAmount(req.body.outstandingBalance, 'outstandingBalance');
+  if (req.body.creditLimit !== undefined) record.creditLimit = req.body.creditLimit == null ? undefined : requireAmount(req.body.creditLimit, 'creditLimit');
+  if (req.body.paymentDueDate !== undefined) record.paymentDueDate = requireDate(req.body.paymentDueDate, 'paymentDueDate');
+  if (record.creditLimit !== undefined && toMinorUnit(record.outstandingBalance) > toMinorUnit(record.creditLimit)) {
+    throw new ApiError(400, 'Outstanding balance cannot exceed credit limit', 'VALIDATION_ERROR');
+  }
+  persist(db);
+  res.json(record);
+});
+
+app.delete('/api/debt/cards/:id', (req, res) => {
+  const db = readDb();
+  const index = db.debtCreditCards.findIndex(item => item.id === req.params.id);
+  if (index === -1) throw new ApiError(404, 'Credit card not found', 'NOT_FOUND');
+  db.debtCreditCards.splice(index, 1);
+  persist(db);
+  res.json({ success: true, id: req.params.id });
+});
+
+app.post('/api/debt/lent', (req, res) => {
+  requireJsonBody(req);
+  const db = readDb();
+  const amountLent = requireAmount(req.body.amountLent, 'amountLent');
+  const amountReceived = req.body.amountReceived == null ? 0 : requireNonNegativeAmount(req.body.amountReceived, 'amountReceived');
+  if (toMinorUnit(amountReceived) > toMinorUnit(amountLent)) throw new ApiError(400, 'Amount received cannot exceed amount lent', 'VALIDATION_ERROR');
+  const record = {
+    id: uniqueId('lent'),
+    borrowerName: requireString(req.body.borrowerName, 'borrowerName'),
+    amountLent,
+    lentDate: requireDate(req.body.lentDate, 'lentDate'),
+    expectedRepaymentDate: requireOptionalDate(req.body.expectedRepaymentDate, 'expectedRepaymentDate'),
+    amountReceived,
+    remainingReceivable: toMajorUnit(toMinorUnit(amountLent) - toMinorUnit(amountReceived)),
+    repaymentHistory: []
+  };
+  db.debtReceivables.push(record);
+  persist(db);
+  res.status(201).json(record);
+});
+
+app.put('/api/debt/lent/:id', (req, res) => {
+  requireJsonBody(req);
+  const db = readDb();
+  const record = db.debtReceivables.find(item => item.id === req.params.id);
+  if (!record) throw new ApiError(404, 'Money lent record not found', 'NOT_FOUND');
+  if (req.body.borrowerName !== undefined) record.borrowerName = requireString(req.body.borrowerName, 'borrowerName');
+  if (req.body.amountLent !== undefined) record.amountLent = requireAmount(req.body.amountLent, 'amountLent');
+  if (req.body.lentDate !== undefined) record.lentDate = requireDate(req.body.lentDate, 'lentDate');
+  if (req.body.expectedRepaymentDate !== undefined) record.expectedRepaymentDate = requireOptionalDate(req.body.expectedRepaymentDate, 'expectedRepaymentDate');
+  if (req.body.amountReceived !== undefined) record.amountReceived = requireNonNegativeAmount(req.body.amountReceived, 'amountReceived');
+  if (toMinorUnit(record.amountReceived) > toMinorUnit(record.amountLent)) throw new ApiError(400, 'Amount received cannot exceed amount lent', 'VALIDATION_ERROR');
+  record.remainingReceivable = toMajorUnit(toMinorUnit(record.amountLent) - toMinorUnit(record.amountReceived));
+  persist(db);
+  res.json(record);
+});
+
+app.delete('/api/debt/lent/:id', (req, res) => {
+  const db = readDb();
+  const index = db.debtReceivables.findIndex(item => item.id === req.params.id);
+  if (index === -1) throw new ApiError(404, 'Money lent record not found', 'NOT_FOUND');
+  db.debtReceivables.splice(index, 1);
+  persist(db);
+  res.json({ success: true, id: req.params.id });
+});
+
+app.post('/api/debt/borrowed', (req, res) => {
+  requireJsonBody(req);
+  const db = readDb();
+  const amountBorrowed = requireAmount(req.body.amountBorrowed, 'amountBorrowed');
+  const outstandingAmount = req.body.outstandingAmount == null ? amountBorrowed : requireNonNegativeAmount(req.body.outstandingAmount, 'outstandingAmount');
+  if (toMinorUnit(outstandingAmount) > toMinorUnit(amountBorrowed)) throw new ApiError(400, 'Outstanding amount cannot exceed amount borrowed', 'VALIDATION_ERROR');
+  const record = {
+    id: uniqueId('borrowed'),
+    lender: requireString(req.body.lender, 'lender'),
+    amountBorrowed,
+    outstandingAmount,
+    expectedRepaymentDate: requireOptionalDate(req.body.expectedRepaymentDate, 'expectedRepaymentDate'),
+    repaymentHistory: []
+  };
+  db.debtBorrowed.push(record);
+  persist(db);
+  res.status(201).json(record);
+});
+
+app.put('/api/debt/borrowed/:id', (req, res) => {
+  requireJsonBody(req);
+  const db = readDb();
+  const record = db.debtBorrowed.find(item => item.id === req.params.id);
+  if (!record) throw new ApiError(404, 'Money borrowed record not found', 'NOT_FOUND');
+  if (req.body.lender !== undefined) record.lender = requireString(req.body.lender, 'lender');
+  if (req.body.amountBorrowed !== undefined) record.amountBorrowed = requireAmount(req.body.amountBorrowed, 'amountBorrowed');
+  if (req.body.outstandingAmount !== undefined) record.outstandingAmount = requireNonNegativeAmount(req.body.outstandingAmount, 'outstandingAmount');
+  if (req.body.expectedRepaymentDate !== undefined) record.expectedRepaymentDate = requireOptionalDate(req.body.expectedRepaymentDate, 'expectedRepaymentDate');
+  if (toMinorUnit(record.outstandingAmount) > toMinorUnit(record.amountBorrowed)) throw new ApiError(400, 'Outstanding amount cannot exceed amount borrowed', 'VALIDATION_ERROR');
+  persist(db);
+  res.json(record);
+});
+
+app.delete('/api/debt/borrowed/:id', (req, res) => {
+  const db = readDb();
+  const index = db.debtBorrowed.findIndex(item => item.id === req.params.id);
+  if (index === -1) throw new ApiError(404, 'Money borrowed record not found', 'NOT_FOUND');
+  db.debtBorrowed.splice(index, 1);
+  persist(db);
+  res.json({ success: true, id: req.params.id });
+});
+
+app.post('/api/debt/:type/:id/repayment', (req, res) => {
+  requireJsonBody(req);
+  const db = readDb();
+  const { type, id } = req.params;
+  const found = findDebtRecord(db, type, id);
+  if (!found.record) throw new ApiError(404, 'Debt record not found', 'NOT_FOUND');
+
+  const key = req.body.idempotencyKey || req.get('Idempotency-Key');
+  if (key) {
+    const duplicate = findDebtRepayment(db, key);
+    if (duplicate) {
+      if (duplicate.record.id !== id || toMinorUnit(duplicate.repayment.amount) !== toMinorUnit(req.body.amount)) {
+        throw new ApiError(409, 'Idempotency key was used for a different repayment', 'IDEMPOTENCY_CONFLICT');
+      }
+      return res.json({ success: true, record: found.record, repayment: duplicate.repayment, duplicate: true });
+    }
+  }
+
+  const amount = requireAmount(req.body.amount, 'amount');
+  const repaymentDate = requireDate(req.body.date || new Date().toISOString(), 'date');
+  const principalInput = req.body.principalAmount == null ? amount : requireNonNegativeAmount(req.body.principalAmount, 'principalAmount');
+  const interestAmount = req.body.interestAmount == null ? 0 : requireNonNegativeAmount(req.body.interestAmount, 'interestAmount');
+  if (toMinorUnit(principalInput) + toMinorUnit(interestAmount) !== toMinorUnit(amount)) {
+    throw new ApiError(400, 'Principal plus interest must equal repayment amount', 'VALIDATION_ERROR');
+  }
+
+  const record = found.record;
+  let principalCents;
+  if (type === 'lent') {
+    principalCents = toMinorUnit(amount);
+    if (principalCents > toMinorUnit(record.remainingReceivable)) throw new ApiError(400, 'Repayment exceeds remaining receivable', 'VALIDATION_ERROR');
+    record.amountReceived = toMajorUnit(toMinorUnit(record.amountReceived) + principalCents);
+    record.remainingReceivable = toMajorUnit(toMinorUnit(record.remainingReceivable) - principalCents);
+    db.user.totalBalance = toMajorUnit(toMinorUnit(db.user.totalBalance) + principalCents);
+  } else {
+    const outstandingField = type === 'loans' ? 'currentOutstandingAmount' : type === 'cards' ? 'outstandingBalance' : 'outstandingAmount';
+    principalCents = toMinorUnit(principalInput);
+    if (principalCents > toMinorUnit(record[outstandingField])) throw new ApiError(400, 'Principal exceeds outstanding debt', 'VALIDATION_ERROR');
+    record[outstandingField] = toMajorUnit(toMinorUnit(record[outstandingField]) - principalCents);
+    db.user.totalBalance = toMajorUnit(toMinorUnit(db.user.totalBalance) - principalCents - toMinorUnit(interestAmount));
+  }
+
+  if (interestAmount > 0 && type !== 'lent') {
+    db.transactions.unshift({
+      id: uniqueId('tx'),
+      date: repaymentDate,
+      merchant: record.name || record.lender || record.cardName || 'Debt Interest',
+      amount: interestAmount,
+      type: 'expense',
+      category: 'Bills',
+      paymentMethod: typeof req.body.paymentMethod === 'string' ? req.body.paymentMethod : 'Unknown',
+      description: `Interest expense for ${record.name || record.lender || record.cardName || 'debt repayment'}`,
+      isAnomalous: false,
+      debtRepaymentIdempotencyKey: key
+    });
+  }
+
+  const repayment = {
+    id: uniqueId('debt_repayment'),
+    amount,
+    principalAmount: type === 'lent' ? amount : principalInput,
+    interestAmount: type === 'lent' ? 0 : interestAmount,
+    date: repaymentDate,
+    ...(key ? { idempotencyKey: key } : {})
+  };
+  record.repaymentHistory = Array.isArray(record.repaymentHistory) ? record.repaymentHistory : [];
+  record.repaymentHistory.unshift(repayment);
+  persist(db);
+  res.json({ success: true, record, repayment, duplicate: false });
+});
+
+app.patch('/api/settings/anomaly-sensitivity', (req, res) => {
+  requireJsonBody(req);
+  const value = Number(req.body.value);
+  if (!Number.isInteger(value) || value < 50 || value > 95) {
+    throw new ApiError(400, 'Sensitivity must be an integer from 50 to 95', 'VALIDATION_ERROR');
+  }
+  const db = readDb();
+  db.settings = { ...(db.settings || {}), anomalySensitivity: value };
+  persist(db);
+  res.json(db.settings);
+});
+
 app.post('/api/ai/chat', (req, res) => {
-  const db = loadDB();
-  const { message } = req.body;
-  if (!message) return res.status(400).json({ error: 'Message is required' });
-
-  const aiReply = generateAIResponse(message, db);
-  res.json(aiReply);
+  requireJsonBody(req);
+  const message = requireString(req.body.message, 'message');
+  const db = readDb();
+  res.json(generateAIResponse(message, db));
 });
 
-// Notifications
-app.get('/api/notifications', (req, res) => {
-  const db = loadDB();
-  res.json(db.notifications);
-});
-
+app.get('/api/notifications', (_req, res) => res.json(readDb().notifications));
 app.post('/api/notifications/:id/read', (req, res) => {
-  const db = loadDB();
-  const notif = db.notifications.find(n => n.id === req.params.id);
-  if (notif) {
-    notif.read = true;
-    saveDB(db);
-    return res.json({ success: true, notif });
+  const db = readDb();
+  const notif = db.notifications.find(item => item.id === req.params.id);
+  if (!notif) throw new ApiError(404, 'Notification not found', 'NOT_FOUND');
+  notif.read = true;
+  persist(db);
+  res.json({ success: true, notif });
+});
+
+app.post('/api/demo/reset', (_req, res) => {
+  const db = store.reset();
+  res.json({ success: true, message: 'Demo data reset successfully.', dataSource: 'immutable seed' });
+});
+
+app.use((req, res) => res.status(404).json({
+  error: { code: 'NOT_FOUND', message: 'API route not found', path: req.originalUrl }
+}));
+
+app.use((error, req, res, _next) => {
+  if (error instanceof ApiError) {
+    return res.status(error.status).json({
+      error: {
+        code: error.code,
+        message: error.message,
+        ...(error.details ? { details: error.details } : {})
+      }
+    });
   }
-  res.status(404).json({ error: 'Notification not found' });
+
+  if (error instanceof DatabaseError) {
+    return res.status(error.code === 'SEED_MISSING' || error.code === 'INVALID_SEED' ? 503 : 500).json({
+      error: {
+        code: error.code,
+        message: error.code === 'DATABASE_READ_FAILED' || error.code === 'DATABASE_WRITE_FAILED'
+          ? 'The database is temporarily unavailable'
+          : error.message
+      }
+    });
+  }
+
+  if (error?.type === 'entity.parse.failed') {
+    return res.status(400).json({ error: { code: 'MALFORMED_JSON', message: 'Request body contains malformed JSON' } });
+  }
+  if (error?.message === 'Origin is not allowed') {
+    return res.status(403).json({ error: { code: 'CORS_FORBIDDEN', message: 'Origin is not allowed' } });
+  }
+
+  if (error?.type === 'entity.too.large') {
+    return res.status(413).json({ error: { code: 'PAYLOAD_TOO_LARGE', message: 'Request body is too large' } });
+  }
+
+  console.error('Unhandled API error:', error);
+  res.status(500).json({
+    error: {
+      code: 'INTERNAL_ERROR',
+      message: process.env.NODE_ENV === 'production' ? 'An unexpected error occurred' : 'An unexpected error occurred'
+    }
+  });
 });
 
-// Reset Demo Data
-app.post('/api/demo/reset', (req, res) => {
-  const initialRaw = fs.readFileSync(path.join(__dirname, 'data', 'db.json'), 'utf8');
-  saveDB(JSON.parse(initialRaw));
-  res.json({ success: true, message: 'Demo data reset successfully.' });
-});
+const initialization = store.initialize();
+if (initialization.initialized) {
+  console.log(`Database initialized from seed (${initialization.reason}).`);
+}
 
-const PORT = process.env.PORT || 8000;
-app.listen(PORT, () => {
-  console.log(`🚀 Finova AI Backend running on http://localhost:${PORT}`);
-});
+export { app, store };
+
+const isDirectRun = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(__filename);
+if (isDirectRun) {
+  const PORT = Number(process.env.PORT) || 8000;
+  app.listen(PORT, () => {
+    console.log(`FINORAA backend running on http://localhost:${PORT}`);
+  });
+}

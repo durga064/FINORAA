@@ -1,12 +1,12 @@
 import React, { useState } from 'react';
 import { useFinance } from '../context/FinanceContext';
-import { Transaction } from '../types';
 import { 
   Plus, 
   Search, 
   ArrowDownRight, 
   ArrowUpRight, 
   Trash2, 
+  Pencil,
   ShieldAlert, 
   Sparkles,
   X,
@@ -16,11 +16,13 @@ import {
 } from 'lucide-react';
 
 export const TransactionsPage: React.FC = () => {
-  const { transactions, addTransaction, removeTransaction, searchQuery } = useFinance();
+  const { transactions, addTransaction, updateTransaction, removeTransaction, searchQuery } = useFinance();
   const [filterType, setFilterType] = useState<string>('all');
   const [filterCategory, setFilterCategory] = useState<string>('all');
   const [sortBy, setSortBy] = useState<string>('date-desc');
   const [isAddModalOpen, setIsAddModalOpen] = useState<boolean>(false);
+  const [editingTransactionId, setEditingTransactionId] = useState<string | null>(null);
+  const [editingTransactionDate, setEditingTransactionDate] = useState('');
 
   // Form State
   const [merchant, setMerchant] = useState('');
@@ -73,6 +75,32 @@ export const TransactionsPage: React.FC = () => {
     setAmount('');
     setDescription('');
     setIsAddModalOpen(false);
+  };
+
+  const beginEdit = (transaction: typeof transactions[number]) => {
+    setEditingTransactionId(transaction.id);
+    setEditingTransactionDate(transaction.date);
+    setMerchant(transaction.merchant);
+    setAmount(String(transaction.amount));
+    setType(transaction.type);
+    setCategory(transaction.category);
+    setPaymentMethod(transaction.paymentMethod);
+    setDescription(transaction.description);
+  };
+
+  const handleEditSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingTransactionId || !merchant || !amount) return;
+    updateTransaction(editingTransactionId, {
+      merchant,
+      amount: parseFloat(amount),
+      type,
+      category,
+      paymentMethod,
+      description,
+      date: editingTransactionDate
+    });
+    setEditingTransactionId(null);
   };
 
   // Filtering & Sorting
@@ -274,13 +302,26 @@ export const TransactionsPage: React.FC = () => {
                     </td>
 
                     <td className="p-4 text-center">
-                      <button
-                        onClick={() => removeTransaction(t.id)}
-                        className="p-2 rounded-xl text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 transition-colors"
-                        title="Delete Transaction"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
+                      <div className="flex items-center justify-center gap-1">
+                        {!t.billId && (
+                          <button
+                            onClick={() => beginEdit(t)}
+                            className="p-2 rounded-xl text-slate-500 hover:text-indigo-400 hover:bg-indigo-500/10 transition-colors"
+                            title="Edit Transaction"
+                          >
+                            <Pencil className="w-4 h-4" />
+                          </button>
+                        )}
+                        {!t.billId && (
+                          <button
+                            onClick={() => removeTransaction(t.id)}
+                            className="p-2 rounded-xl text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 transition-colors"
+                            title="Delete Transaction"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 ))
@@ -291,6 +332,63 @@ export const TransactionsPage: React.FC = () => {
       </div>
 
       {/* Add Transaction Modal */}
+      {editingTransactionId && (
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="w-full max-w-md rounded-3xl bg-slate-900 border border-slate-800 shadow-2xl p-6 relative">
+            <div className="flex items-center justify-between border-b border-slate-800 pb-4 mb-4">
+              <h3 className="font-bold text-lg text-white">Edit Transaction</h3>
+              <button onClick={() => setEditingTransactionId(null)} className="text-slate-400 hover:text-white">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <form onSubmit={handleEditSubmit} className="space-y-4 text-xs">
+              <input
+                type="text"
+                required
+                value={merchant}
+                onChange={(e) => setMerchant(e.target.value)}
+                className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-white"
+              />
+              <div className="grid grid-cols-2 gap-3">
+                <input
+                  type="number"
+                  required
+                  min="0.01"
+                  step="0.01"
+                  value={amount}
+                  onChange={(e) => setAmount(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-white"
+                />
+                <select
+                  value={type}
+                  onChange={(e) => setType(e.target.value === 'income' ? 'income' : 'expense')}
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-white"
+                >
+                  <option value="expense">Expense</option>
+                  <option value="income">Income</option>
+                </select>
+              </div>
+              <select
+                value={category}
+                onChange={(e) => setCategory(e.target.value)}
+                className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-white"
+              >
+                {categories.map(item => <option key={item} value={item}>{item}</option>)}
+              </select>
+              <input
+                type="text"
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-white"
+              />
+              <button type="submit" className="w-full py-3 rounded-2xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold">
+                Save Changes
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
       {isAddModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="w-full max-w-md rounded-3xl bg-slate-900 border border-slate-800 shadow-2xl p-6 relative animate-in fade-in zoom-in-95">
@@ -337,7 +435,7 @@ export const TransactionsPage: React.FC = () => {
                   <label className="block text-slate-400 font-semibold mb-1">Type</label>
                   <select
                     value={type}
-                    onChange={(e) => setType(e.target.value as any)}
+                    onChange={(e) => setType(e.target.value === 'income' ? 'income' : 'expense')}
                     className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-white focus:outline-none focus:border-indigo-500 text-xs"
                   >
                     <option value="expense">Expense</option>

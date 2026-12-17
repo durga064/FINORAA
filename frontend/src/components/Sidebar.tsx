@@ -11,7 +11,8 @@ import {
   FileText, 
   Settings, 
   Sparkles,
-  Zap
+  Zap,
+  Landmark
 } from 'lucide-react';
 
 interface SidebarProps {
@@ -27,6 +28,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen, setMobileOpen }) =
     { id: 'transactions', label: 'Transactions', icon: ArrowLeftRight },
     { id: 'budgets', label: 'Smart Budgets', icon: PieChart },
     { id: 'bills', label: 'Bills & EMIs', icon: Receipt },
+    { id: 'debt', label: 'Debt & Credit', icon: Landmark },
     { id: 'goals', label: 'Financial Goals', icon: Target },
     { 
       id: 'anomalies', 

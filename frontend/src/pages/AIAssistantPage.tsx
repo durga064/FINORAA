@@ -5,8 +5,7 @@ import {
   Bot, 
   Send, 
   Sparkles, 
-  Trash2,
-  ArrowRight 
+  Trash2
 } from 'lucide-react';
 import * as api from '../services/api';
 
@@ -49,7 +48,7 @@ function renderMarkdown(text: string): React.ReactNode[] {
 }
 
 export const AIAssistantPage: React.FC = () => {
-  const { user, healthScore } = useFinance();
+  const { user, healthScore, budgets, anomalies } = useFinance();
   const [inputMessage, setInputMessage] = useState('');
   const [loading, setLoading] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -60,10 +59,22 @@ export const AIAssistantPage: React.FC = () => {
       sender: 'assistant',
       text: `Hello ${user?.name.split(' ')[0] || 'Alex'}! I am **Finova AI**, your connected financial intelligence decision support system.\n\n` +
         `I have ingested your live financial telemetry:\n` +
-        `• **Monthly Income:** ₹45,000\n` +
+        `• **Monthly Income:** ₹${(user?.monthlyIncome || 0).toLocaleString('en-IN')}\n` +
         `• **Health Score:** ${healthScore?.score || 82}/100\n` +
-        `• **Active Budget Alert:** Food & Dining (94% used)\n` +
-        `• **Flagged Anomaly:** ₹75,000 at Unknown Merchant\n\n` +
+        `• **Active Budget Alert:** ${(() => {
+          const topBudget = [...budgets].sort((left, right) =>
+            (right.spent / Math.max(1, right.planned)) - (left.spent / Math.max(1, left.planned)))[0];
+          return topBudget
+            ? `${topBudget.category} (${Math.round((topBudget.spent / Math.max(1, topBudget.planned)) * 100)}% used)`
+            : 'No active budget alert';
+        })()}\n` +
+        `• **Flagged Anomaly:** ${(() => {
+          const topAnomaly = [...anomalies].filter(anomaly => anomaly.status !== 'Resolved')
+            .sort((left, right) => right.riskScore - left.riskScore)[0];
+          return topAnomaly
+            ? `₹${topAnomaly.amount.toLocaleString('en-IN')} at ${topAnomaly.merchant}`
+            : 'No unresolved anomaly';
+        })()}\n\n` +
         `What financial calculation or decision would you like me to evaluate today?`,
       timestamp: 'Just now'
     }
@@ -115,7 +126,7 @@ export const AIAssistantPage: React.FC = () => {
       setMessages(prev => [...prev, {
         id: 'err_' + Date.now(),
         sender: 'assistant',
-        text: "I experienced a connection latency issue with the AI backend. Based on your ₹45,000 income, keeping discretionary spending under control is recommended.",
+        text: `I experienced a connection latency issue with the AI backend. Your persisted monthly income is ₹${(user?.monthlyIncome || 0).toLocaleString('en-IN')}; keeping discretionary spending under control is recommended.`,
         timestamp: 'Just now'
       }]);
     } finally {

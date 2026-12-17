@@ -5,10 +5,7 @@ import {
   CheckCircle2, 
   AlertTriangle, 
   Sparkles, 
-  ArrowUpRight, 
-  Info, 
-  ShieldCheck, 
-  ExternalLink 
+  ShieldCheck
 } from 'lucide-react';
 
 export const AnomaliesPage: React.FC = () => {
@@ -25,10 +22,10 @@ export const AnomaliesPage: React.FC = () => {
           <div className="flex items-center gap-2">
             <h1 className="text-2xl md:text-3xl font-extrabold text-white tracking-tight">Transaction Anomaly Detection</h1>
             <span className="px-2.5 py-0.5 rounded-full bg-rose-500/20 text-rose-400 border border-rose-500/30 text-xs font-bold">
-              ML Isolation Forest Model
+              Statistical Risk Heuristic
             </span>
           </div>
-          <p className="text-sm text-slate-400 mt-1">Real-time machine learning detection for abnormal spending spikes & suspicious merchants.</p>
+          <p className="text-sm text-slate-400 mt-1">Explainable statistical detection for abnormal amounts, new categories, frequency, and transaction time.</p>
         </div>
 
         <button 
@@ -56,8 +53,8 @@ export const AnomaliesPage: React.FC = () => {
 
         <div className="p-3 rounded-2xl bg-slate-950/60 border border-slate-800 text-xs space-y-1">
           <span className="text-[10px] uppercase font-bold text-slate-500 tracking-wider">Algorithm</span>
-          <p className="font-bold text-white">scikit-learn IsolationForest (Contamination: 0.05)</p>
-          <p className="text-[11px] text-slate-400">Evaluates amount variance, category frequency, and time vector.</p>
+          <p className="font-bold text-white">Statistical median and frequency heuristic</p>
+          <p className="text-[11px] text-slate-400">Uses historical category medians, frequency, amount ratios, and time of day. This is not IsolationForest ML.</p>
         </div>
 
         <div className="p-3 rounded-2xl bg-slate-950/60 border border-slate-800 text-xs space-y-1">

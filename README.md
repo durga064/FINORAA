@@ -18,7 +18,7 @@ When spending fluctuates, Finova AI dynamically calculates ripple effects across
 [Smart Budget Planner] ─► Triggers warning state & remaining buffer alert
                              │
                              ▼
-[Financial Goals] ──────► Calculates projected 12-day delay on MacBook goal
+[Financial Goals] ──────► Calculates projected delay from actual budget and savings data
                              │
                              ▼
 [Finova AI Assistant] ──► Explains exact math proof & recommends saving ₹1,200/mo
@@ -52,11 +52,11 @@ When spending fluctuates, Finova AI dynamically calculates ripple effects across
 5. **Financial Goals**:
    - Dynamic target tracking (MacBook Air M3, 6-Month Emergency Reserve, Goa Vacation).
    - Monthly required savings calculator.
-   - **Connected Delay Warning Alert** (+12 days projected delay from food overspending).
+   - **Connected Delay Warning Alert** calculated from current budget overruns and savings progress.
    - Confetti celebration upon completing goals!
 
 6. **Fraud / Transaction Anomaly Detection**:
-   - Powered by a **scikit-learn IsolationForest ML model logic** (Contamination 0.05).
+   - Powered by explainable statistical median, frequency, amount-ratio, and time heuristics.
    - Flagged ₹75,000 offshore transaction diagnosis (Risk Score: 95/100, Critical).
    - Recommended actions & `Mark as Safe / Recognized` resolution option.
 
@@ -79,17 +79,29 @@ When spending fluctuates, Finova AI dynamically calculates ripple effects across
 ## 🛠️ Technology Stack
 
 - **Frontend**: React 19, TypeScript, Vite, Tailwind CSS v4, Recharts, Lucide Icons, Canvas-Confetti.
-- **Backend API**: Python FastAPI (`backend/app/main.py`) & Node.js Express (`backend/server.js`) running on port 8000.
-- **Machine Learning**: Scikit-learn `IsolationForest` statistical outlier algorithm.
-- **AI Engine**: Context-aware LLM fallback engine with mathematical justification.
-- **Database**: File-persisted JSON database (`backend/data/db.json`) seeded with realistic demo data.
+- **Backend API**: Node.js Express (`backend/server.js`) running on port 8000.
+- **Anomaly Detection**: Explainable statistical median/ratio/frequency/time heuristics. IsolationForest is not currently implemented.
+- **AI Engine**: Deterministic financial calculations with data-grounded, rule-based response generation. No external LLM is connected.
+- **Database**: Immutable demo seed (`backend/data/seed.json`) and runtime database (`backend/data/db.json`).
+
+### Persistence and API behavior
+
+- `backend/data/seed.json` is the reset source and must not be modified by API operations.
+- `backend/data/db.json` is created at startup when missing and preserves mutations across normal restarts.
+- Corrupt runtime JSON is backed up as `backend/data/db.json.corrupt-*` and restored from the seed.
+- Demo reset copies the immutable seed into the runtime database.
+- Bill payment operations are idempotent and create at most one linked expense transaction.
+- Transaction edit uses `PUT /api/transactions/:id`; profile uses `PATCH /api/user`; anomaly sensitivity uses `PATCH /api/settings/anomaly-sensitivity`.
+- Financial balance accounting: `totalBalance` is liquid balance. Goal contributions reduce liquid balance and increase `goal.currentAmount` as earmarked savings; they are internal transfers, not expenses.
+- `netSavings` is income minus expenses. `netWorth` is liquid balance plus goal savings. Neither report totals nor net worth are changed incorrectly by a goal transfer.
+- Reports use Asia/Kolkata calendar boundaries. Monthly, quarterly, and yearly dates are converted to UTC instants that include the IST offset.
 
 ---
 
 ## 💻 Setup & Local Run Instructions
 
 ### Prerequisites
-- Node.js (v18+) & npm
+- Node.js (v20.19+ or v22.12+) & npm
 
 ### 1. Start the Backend API (Port 8000)
 ```bash
@@ -115,9 +127,9 @@ Follow this 7-step presentation story using the top **Hackathon Demo Bar**:
 
 1. **Step 1 — Dashboard**: Open Overview. Point out **Financial Health Score (82/100)** & 4 KPI cards.
 2. **Step 2 — Transactions**: Open Transactions. Highlight normal spending and the flagged **₹75,000 anomaly**.
-3. **Step 3 — Fraud Alerts**: Open Fraud Alerts. Explain the **IsolationForest ML Diagnosis (Risk Score: 95/100)**.
-4. **Step 4 — Budgets**: Open Smart Budgets. Show **Food & Dining at 94% limit**.
-5. **Step 5 — Financial Goals**: Open Financial Goals. Show how food overspending creates a **12-day delay on MacBook goal**.
+3. **Step 3 — Fraud Alerts**: Open Fraud Alerts. Explain the statistical risk diagnosis and its factors.
+4. **Step 4 — Budgets**: Open Smart Budgets. Show the live utilization and warning state.
+5. **Step 5 — Financial Goals**: Open Financial Goals. Show the backend-calculated projection.
 6. **Step 6 — Ask AI Assistant**: Open AI Assistant. Click prompt pill: `"Can I still reach my laptop goal in 6 months?"`.
 7. **Step 7 — AI Recommendation**: Click prompt pill: `"Can I afford a ₹10,000 EMI?"` to demonstrate data-driven financial advice with exact mathematical proofs.
 

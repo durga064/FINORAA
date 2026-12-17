@@ -1,0 +1,413 @@
+{
+  "user": {
+    "id": "u_001",
+    "name": "Alex Morgan",
+    "email": "alex.morgan@example.com",
+    "monthlyIncome": 45000,
+    "totalBalance": 82450,
+    "savingsRate": 24.5,
+    "currency": "₹"
+  },
+  "healthScore": {
+    "score": 82,
+    "grade": "Good",
+    "breakdown": {
+      "spending": 78,
+      "savings": 88,
+      "debt": 90,
+      "emergency": 70,
+      "goals": 84
+    },
+    "positives": [
+      "Strong monthly savings rate (+24.5%)",
+      "Low total debt-to-income burden (<15%)",
+      "Consistent recurring bill payments"
+    ],
+    "negatives": [
+      "Food & Dining spending is at 94% of allocated budget",
+      "Emergency fund covers only 2.4 months of living expenses (Target: 6 months)"
+    ]
+  },
+  "transactions": [
+    {
+      "id": "tx_001",
+      "date": "2026-09-03T14:30:00Z",
+      "merchant": "Swiggy",
+      "amount": 450,
+      "type": "expense",
+      "category": "Food",
+      "paymentMethod": "UPI / GPay",
+      "description": "Lunch order - Biryani special",
+      "isAnomalous": false
+    },
+    {
+      "id": "tx_002",
+      "date": "2026-09-03T03:14:00Z",
+      "merchant": "CryptoExchange Offshore",
+      "amount": 18500,
+      "type": "expense",
+      "category": "Shopping",
+      "paymentMethod": "Credit Card",
+      "description": "Unusual late-night digital asset purchase",
+      "isAnomalous": true,
+      "riskScore": 78,
+      "riskLevel": "High"
+    },
+    {
+      "id": "tx_003",
+      "date": "2026-09-02T19:45:00Z",
+      "merchant": "Unknown Merchant X",
+      "amount": 75000,
+      "type": "expense",
+      "category": "Other",
+      "paymentMethod": "Wire Transfer",
+      "description": "Suspicious high-value international transfer",
+      "isAnomalous": true,
+      "riskScore": 95,
+      "riskLevel": "Critical"
+    },
+    {
+      "id": "tx_004",
+      "date": "2026-09-01T09:00:00Z",
+      "merchant": "Acme Corp Tech",
+      "amount": 45000,
+      "type": "income",
+      "category": "Salary",
+      "paymentMethod": "Direct Deposit",
+      "description": "Monthly Salary Credit for Aug",
+      "isAnomalous": false
+    },
+    {
+      "id": "tx_005",
+      "date": "2026-09-01T11:20:00Z",
+      "merchant": "Sunshine Apartments",
+      "amount": 12000,
+      "type": "expense",
+      "category": "Rent",
+      "paymentMethod": "NetBanking",
+      "description": "September Apartment Rent",
+      "isAnomalous": false
+    },
+    {
+      "id": "tx_006",
+      "date": "2026-08-30T18:15:00Z",
+      "merchant": "Zomato",
+      "amount": 620,
+      "type": "expense",
+      "category": "Food",
+      "paymentMethod": "UPI / PhonePe",
+      "description": "Dinner delivery with friends",
+      "isAnomalous": false
+    },
+    {
+      "id": "tx_007",
+      "date": "2026-08-29T10:00:00Z",
+      "merchant": "Delhi Metro Rail",
+      "amount": 500,
+      "type": "expense",
+      "category": "Transport",
+      "paymentMethod": "Metro Card",
+      "description": "Smart Card Monthly Recharge",
+      "isAnomalous": false
+    },
+    {
+      "id": "tx_008",
+      "date": "2026-08-28T16:40:00Z",
+      "merchant": "Amazon India",
+      "amount": 3400,
+      "type": "expense",
+      "category": "Shopping",
+      "paymentMethod": "Credit Card",
+      "description": "Wireless Noise Cancelling Earbuds",
+      "isAnomalous": false
+    },
+    {
+      "id": "tx_009",
+      "date": "2026-08-27T08:30:00Z",
+      "merchant": "Starbucks Coffee",
+      "amount": 380,
+      "type": "expense",
+      "category": "Food",
+      "paymentMethod": "Apple Pay",
+      "description": "Morning Espresso & Pastry",
+      "isAnomalous": false
+    },
+    {
+      "id": "tx_010",
+      "date": "2026-08-25T12:00:00Z",
+      "merchant": "Gold's Gym",
+      "amount": 1500,
+      "type": "expense",
+      "category": "Healthcare",
+      "paymentMethod": "Auto-Debit",
+      "description": "Monthly Fitness Membership",
+      "isAnomalous": false
+    },
+    {
+      "id": "tx_011",
+      "date": "2026-08-24T20:00:00Z",
+      "merchant": "Netflix India",
+      "amount": 649,
+      "type": "expense",
+      "category": "Entertainment",
+      "paymentMethod": "Credit Card",
+      "description": "Premium 4K Subscription Plan",
+      "isAnomalous": false
+    },
+    {
+      "id": "tx_012",
+      "date": "2026-08-23T15:10:00Z",
+      "merchant": "Uber India",
+      "amount": 320,
+      "type": "expense",
+      "category": "Transport",
+      "paymentMethod": "UPI",
+      "description": "Cab ride to Tech Park",
+      "isAnomalous": false
+    },
+    {
+      "id": "tx_013",
+      "date": "2026-08-21T17:30:00Z",
+      "merchant": "Nature's Basket Supermarket",
+      "amount": 2800,
+      "type": "expense",
+      "category": "Food",
+      "paymentMethod": "Debit Card",
+      "description": "Weekly organic groceries",
+      "isAnomalous": false
+    },
+    {
+      "id": "tx_014",
+      "date": "2026-08-20T11:00:00Z",
+      "merchant": "Indian Oil Fuel",
+      "amount": 1000,
+      "type": "expense",
+      "category": "Transport",
+      "paymentMethod": "UPI",
+      "description": "Petrol refill for scooter",
+      "isAnomalous": false
+    },
+    {
+      "id": "tx_015",
+      "date": "2026-08-18T09:30:00Z",
+      "merchant": "Jio Fiber Broadband",
+      "amount": 499,
+      "type": "expense",
+      "category": "Bills",
+      "paymentMethod": "Auto-Debit",
+      "description": "Monthly Internet Connection",
+      "isAnomalous": false
+    },
+    {
+      "id": "tx_016",
+      "date": "2026-08-15T14:00:00Z",
+      "merchant": "Global Client Freelance",
+      "amount": 8000,
+      "type": "income",
+      "category": "Freelance",
+      "paymentMethod": "Bank Transfer",
+      "description": "UI Design Project Milestone",
+      "isAnomalous": false
+    }
+  ],
+  "budgets": [
+    {
+      "id": "b_001",
+      "category": "Food",
+      "planned": 5000,
+      "spent": 4700,
+      "icon": "Utensils",
+      "color": "amber"
+    },
+    {
+      "id": "b_002",
+      "category": "Transport",
+      "planned": 3000,
+      "spent": 1820,
+      "icon": "Car",
+      "color": "emerald"
+    },
+    {
+      "id": "b_003",
+      "category": "Shopping",
+      "planned": 6000,
+      "spent": 3400,
+      "icon": "ShoppingBag",
+      "color": "indigo"
+    },
+    {
+      "id": "b_004",
+      "category": "Rent & Utilities",
+      "planned": 15000,
+      "spent": 13200,
+      "icon": "Home",
+      "color": "sky"
+    },
+    {
+      "id": "b_005",
+      "category": "Entertainment",
+      "planned": 4000,
+      "spent": 3600,
+      "icon": "Film",
+      "color": "purple"
+    },
+    {
+      "id": "b_006",
+      "category": "Emergency & Savings",
+      "planned": 10000,
+      "spent": 10000,
+      "icon": "ShieldCheck",
+      "color": "emerald"
+    }
+  ],
+  "bills": [
+    {
+      "id": "bill_001",
+      "name": "Electricity Bill (BSES)",
+      "amount": 1200,
+      "dueDate": "2026-09-05",
+      "status": "Upcoming",
+      "category": "Utilities",
+      "autoPay": false
+    },
+    {
+      "id": "bill_002",
+      "name": "Laptop Finance EMI",
+      "amount": 6000,
+      "dueDate": "2026-09-08",
+      "status": "Upcoming",
+      "category": "EMI",
+      "autoPay": true
+    },
+    {
+      "id": "bill_003",
+      "name": "Broadband Internet",
+      "amount": 999,
+      "dueDate": "2026-09-11",
+      "status": "Upcoming",
+      "category": "Bills",
+      "autoPay": true
+    },
+    {
+      "id": "bill_004",
+      "name": "Apartment Rent",
+      "amount": 12000,
+      "dueDate": "2026-09-01",
+      "status": "Paid",
+      "category": "Rent",
+      "autoPay": false
+    },
+    {
+      "id": "bill_005",
+      "name": "Gold's Gym Membership",
+      "amount": 1500,
+      "dueDate": "2026-09-02",
+      "status": "Paid",
+      "category": "Subscription",
+      "autoPay": false
+    }
+  ],
+  "goals": [
+    {
+      "id": "g_001",
+      "title": "MacBook Air M3",
+      "targetAmount": 60000,
+      "currentAmount": 23500,
+      "deadline": "2027-03-01",
+      "category": "Tech Gadget",
+      "icon": "Laptop",
+      "projectedDelayDays": 0,
+      "delayReason": null,
+      "status": "On Track"
+    },
+    {
+      "id": "g_002",
+      "title": "6-Month Emergency Reserve",
+      "targetAmount": 100000,
+      "currentAmount": 65000,
+      "deadline": "2027-09-01",
+      "category": "Security",
+      "icon": "Shield",
+      "projectedDelayDays": 0,
+      "delayReason": null
+    },
+    {
+      "id": "g_003",
+      "title": "Goa Year-End Vacation",
+      "targetAmount": 25000,
+      "currentAmount": 24000,
+      "deadline": "2026-12-25",
+      "category": "Travel",
+      "icon": "Palmtree",
+      "projectedDelayDays": 0,
+      "delayReason": null
+    }
+  ],
+  "anomalies": [
+    {
+      "id": "anom_001",
+      "transactionId": "tx_003",
+      "merchant": "Unknown Merchant X",
+      "amount": 75000,
+      "riskScore": 95,
+      "riskLevel": "Critical",
+      "flaggedAt": "2026-09-02T19:45:00Z",
+      "reason": "Transaction amount of ₹75,000 is 16.6x higher than your historical average expense (₹4,500) and originates from an unverified offshore payment channel.",
+      "recommendedAction": "Freeze connected card immediately & report transaction to fraud desk.",
+      "status": "Action Required"
+    },
+    {
+      "id": "anom_002",
+      "transactionId": "tx_002",
+      "merchant": "CryptoExchange Offshore",
+      "amount": 18500,
+      "riskScore": 78,
+      "riskLevel": "High",
+      "flaggedAt": "2026-09-03T03:14:00Z",
+      "reason": "Anomalous transaction time (03:14 AM) and category spike exceeding 3x normal single-card spending threshold.",
+      "recommendedAction": "Verify user identity via 2FA and confirm transaction legitimacy.",
+      "status": "Under Review"
+    }
+  ],
+  "notifications": [
+    {
+      "id": "notif_001",
+      "type": "warning",
+      "title": "Budget Threshold Warning",
+      "message": "Your Food & Dining spending has reached 94% (₹4,700 / ₹5,000).",
+      "time": "10 mins ago",
+      "read": false
+    },
+    {
+      "id": "notif_002",
+      "type": "critical",
+      "title": "Critical Transaction Anomaly",
+      "message": "Flagged ₹75,000 transaction at Unknown Merchant X (Risk Score: 95/100).",
+      "time": "1 hour ago",
+      "read": true
+    },
+    {
+      "id": "notif_003",
+      "type": "info",
+      "title": "Upcoming Payment Alert",
+      "message": "Electricity Bill of ₹1,200 is due in 2 days (Sep 5).",
+      "time": "4 hours ago",
+      "read": true
+    },
+    {
+      "id": "notif_004",
+      "type": "warning",
+      "title": "Goal Timeline Impact",
+      "message": "Goal timeline will be recalculated from current discretionary spending and contribution data.",
+      "time": "1 day ago",
+      "read": true
+    }
+  ],
+  "debtLoans": [],
+  "debtCreditCards": [],
+  "debtReceivables": [],
+  "debtBorrowed": [],
+  "settings": {
+    "anomalySensitivity": 85
+  }
+}

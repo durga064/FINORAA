@@ -30,6 +30,7 @@ export const GoalsPage: React.FC = () => {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [contributeGoal, setContributeGoal] = useState<FinancialGoal | null>(null);
   const [contributeAmount, setContributeAmount] = useState('');
+  const [contributionIdempotencyKey, setContributionIdempotencyKey] = useState('');
 
   // New Goal Form
   const [title, setTitle] = useState('');
@@ -83,7 +84,7 @@ export const GoalsPage: React.FC = () => {
     if (isNaN(amt) || amt <= 0) return;
 
     try {
-      await api.contributeToGoal(contributeGoal.id, amt);
+      await api.contributeToGoal(contributeGoal.id, amt, contributionIdempotencyKey);
       addToast('success', 'Contribution Added', `₹${amt.toLocaleString('en-IN')} added to "${contributeGoal.title}"`);
       await refreshData();
       // Check if goal now completed
@@ -97,6 +98,7 @@ export const GoalsPage: React.FC = () => {
 
     setContributeAmount('');
     setContributeGoal(null);
+    setContributionIdempotencyKey('');
   };
 
   return (
@@ -123,7 +125,15 @@ export const GoalsPage: React.FC = () => {
         <div className="space-y-1">
           <h4 className="font-bold text-sm text-indigo-300">Connected AI Impact Telemetry</h4>
           <p className="text-xs text-slate-300 leading-relaxed">
-            Finova AI continually correlates your expense velocity against target goal dates. Currently, food & dining budget pressure (₹4,700/₹5,000) creates a <strong>12-day projected delay</strong> on your MacBook Air M3 goal.
+            Finova AI recalculates goal timing from current budget overruns and savings progress.
+            {(() => {
+              const macbook = goals.find(goal => /macbook|laptop/i.test(goal.title));
+              if (!macbook) return ' Create a goal to view its projection.';
+              if (macbook.status === 'Completed' || macbook.projectedDelayDays === 0) {
+                return ` ${macbook.title} is currently ${String(macbook.status || 'on track').toLowerCase()}.`;
+              }
+              return ` ${macbook.title} has a projected ${macbook.projectedDelayDays}-day delay.`;
+            })()}
           </p>
           <button 
             onClick={() => setCurrentTab('assistant')}
@@ -240,7 +250,12 @@ export const GoalsPage: React.FC = () => {
                     </button>
                   ) : (
                     <button
-                      onClick={() => setContributeGoal(g)}
+                      onClick={() => {
+                        setContributeGoal(g);
+                        setContributionIdempotencyKey(
+                          globalThis.crypto?.randomUUID?.() || `goal_${g.id}_${Date.now()}`
+                        );
+                      }}
                       className="w-full mt-2 py-2 rounded-xl bg-indigo-600/80 hover:bg-indigo-500 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-md transition-all"
                     >
                       <PlusCircle className="w-4 h-4" />
@@ -353,7 +368,10 @@ export const GoalsPage: React.FC = () => {
                 <h3 className="font-bold text-base text-white">Contribute to Goal</h3>
                 <p className="text-xs text-slate-400 mt-0.5">{contributeGoal.title}</p>
               </div>
-              <button onClick={() => setContributeGoal(null)} className="text-slate-400 hover:text-white">
+              <button onClick={() => {
+                setContributeGoal(null);
+                setContributionIdempotencyKey('');
+              }} className="text-slate-400 hover:text-white">
                 <X className="w-5 h-5" />
               </button>
             </div>

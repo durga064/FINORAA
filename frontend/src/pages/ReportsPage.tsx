@@ -1,35 +1,58 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useFinance } from '../context/FinanceContext';
-import { 
-  FileText, 
-  Download, 
-  Printer, 
-  Calendar, 
-  TrendingUp, 
-  TrendingDown, 
-  PieChart, 
-  CheckCircle2 
-} from 'lucide-react';
+import { Download, Printer } from 'lucide-react';
+import { fetchReport } from '../services/api';
+import { ReportData, ReportPeriod } from '../types';
+import { escapeCsvValue } from '../utils/report';
 
 export const ReportsPage: React.FC = () => {
-  const { user, transactions, budgets, goals, addToast } = useFinance();
-  const [period, setPeriod] = useState<'monthly' | 'quarterly' | 'yearly'>('monthly');
+  const { user, addToast } = useFinance();
+  const [period, setPeriod] = useState<ReportPeriod>('monthly');
+  const [report, setReport] = useState<ReportData | null>(null);
+  const [reportLoading, setReportLoading] = useState(true);
+  const [reportError, setReportError] = useState('');
 
-  const totalIncome = transactions.filter(t => t.type === 'income').reduce((acc, t) => acc + t.amount, 0) || 53000;
-  const totalExpense = transactions.filter(t => t.type === 'expense').reduce((acc, t) => acc + t.amount, 0) || 24800;
-  const netSavings = totalIncome - totalExpense;
+  useEffect(() => {
+    let active = true;
+    setReportLoading(true);
+    setReportError('');
+    fetchReport(period)
+      .then(data => {
+        if (active) setReport(data);
+      })
+      .catch(() => {
+        if (active) setReportError('Unable to load the selected report period.');
+      })
+      .finally(() => {
+        if (active) setReportLoading(false);
+      });
+    return () => { active = false; };
+  }, [period]);
+
+  const transactions = report?.transactions || [];
+  const budgets = report?.budgets || [];
+  const goals = report?.goals || [];
+  const totalIncome = report?.totalIncome ?? 0;
+  const totalExpense = report?.totalExpense ?? 0;
+  const netSavings = report?.netSavings ?? 0;
 
   const handleExportCSV = () => {
-    const headers = ['ID,Date,Merchant,Amount,Type,Category,PaymentMethod,Description\n'];
-    const rows = transactions.map(t => 
-      `"${t.id}","${t.date}","${t.merchant}",${t.amount},"${t.type}","${t.category}","${t.paymentMethod}","${t.description}"`
+    const headers = [['ID', 'Date', 'Merchant', 'Amount', 'Type', 'Category', 'PaymentMethod', 'Description']]
+      .map(row => row.map(escapeCsvValue).join(',')).join('\n') + '\n';
+    const rows = transactions.map(t =>
+      [t.id, t.date, t.merchant, t.amount, t.type, t.category, t.paymentMethod, t.description]
+        .map(escapeCsvValue).join(',')
     );
     const blob = new Blob([...headers, ...rows.join('\n')], { type: 'text/csv' });
     const url = window.URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `Finova_Financial_Report_${period}_2026.csv`;
+    const reportYear = report?.startDate
+      ? new Date(report.startDate).getFullYear()
+      : new Date().getFullYear();
+    a.download = `Finova_Financial_Report_${period}_${reportYear}.csv`;
     a.click();
+    window.URL.revokeObjectURL(url);
     addToast('success', 'CSV Exported', 'Financial report downloaded.');
   };
 
@@ -79,6 +102,13 @@ export const ReportsPage: React.FC = () => {
           </button>
         ))}
       </div>
+
+      {reportLoading && (
+        <p className="text-xs text-slate-400">Loading {period} report...</p>
+      )}
+      {reportError && (
+        <p className="text-xs text-rose-400">{reportError}</p>
+      )}
 
       {/* Printable Report Document Card */}
       <div className="p-8 rounded-3xl bg-slate-900/90 border border-slate-800/80 shadow-2xl space-y-8 print:bg-white print:text-black">

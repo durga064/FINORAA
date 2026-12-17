@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useFinance } from '../context/FinanceContext';
-import { Sparkles, ChevronRight, Play, CheckCircle2 } from 'lucide-react';
+import { Sparkles, ChevronRight, Play } from 'lucide-react';
 
 export const HackathonDemoBar: React.FC = () => {
   const { setCurrentTab } = useFinance();
@@ -24,19 +24,19 @@ export const HackathonDemoBar: React.FC = () => {
       step: 3,
       title: '3. Fraud Alerts',
       tab: 'anomalies',
-      description: 'Check IsolationForest ML analysis & risk score breakdown (95/100).',
+      description: 'Check the statistical risk diagnosis and explainable risk factors.',
     },
     {
       step: 4,
       title: '4. Budgets',
       tab: 'budgets',
-      description: 'See Food spending approaching 94% limit (warning state).',
+      description: 'See the backend-calculated budget utilization and warning state.',
     },
     {
       step: 5,
       title: '5. Financial Goals',
       tab: 'goals',
-      description: 'Observe how food budget overrun causes a 12-day delay on MacBook goal.',
+      description: 'Observe the backend-calculated goal projection from actual budget and savings data.',
     },
     {
       step: 6,

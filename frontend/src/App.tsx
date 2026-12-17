@@ -1,18 +1,19 @@
-import React, { useState } from 'react';
+import React, { Suspense, lazy, useState } from 'react';
 import { FinanceProvider, useFinance } from './context/FinanceContext';
 import { Sidebar } from './components/Sidebar';
 import { Navbar } from './components/Navbar';
 import { ToastContainer } from './components/ToastContainer';
 
-import { DashboardPage } from './pages/DashboardPage';
-import { TransactionsPage } from './pages/TransactionsPage';
-import { SmartBudgetPage } from './pages/SmartBudgetPage';
-import { BillsPage } from './pages/BillsPage';
-import { GoalsPage } from './pages/GoalsPage';
-import { AnomaliesPage } from './pages/AnomaliesPage';
-import { AIAssistantPage } from './pages/AIAssistantPage';
-import { ReportsPage } from './pages/ReportsPage';
-import { SettingsPage } from './pages/SettingsPage';
+const DashboardPage = lazy(() => import('./pages/DashboardPage').then(module => ({ default: module.DashboardPage })));
+const TransactionsPage = lazy(() => import('./pages/TransactionsPage').then(module => ({ default: module.TransactionsPage })));
+const SmartBudgetPage = lazy(() => import('./pages/SmartBudgetPage').then(module => ({ default: module.SmartBudgetPage })));
+const BillsPage = lazy(() => import('./pages/BillsPage').then(module => ({ default: module.BillsPage })));
+const GoalsPage = lazy(() => import('./pages/GoalsPage').then(module => ({ default: module.GoalsPage })));
+const AnomaliesPage = lazy(() => import('./pages/AnomaliesPage').then(module => ({ default: module.AnomaliesPage })));
+const AIAssistantPage = lazy(() => import('./pages/AIAssistantPage').then(module => ({ default: module.AIAssistantPage })));
+const ReportsPage = lazy(() => import('./pages/ReportsPage').then(module => ({ default: module.ReportsPage })));
+const SettingsPage = lazy(() => import('./pages/SettingsPage').then(module => ({ default: module.SettingsPage })));
+const DebtCreditPage = lazy(() => import('./pages/DebtCreditPage').then(module => ({ default: module.DebtCreditPage })));
 
 const AppContent: React.FC = () => {
   const { currentTab, loading, theme } = useFinance();
@@ -24,6 +25,7 @@ const AppContent: React.FC = () => {
       case 'transactions': return <TransactionsPage />;
       case 'budgets': return <SmartBudgetPage />;
       case 'bills': return <BillsPage />;
+      case 'debt': return <DebtCreditPage />;
       case 'goals': return <GoalsPage />;
       case 'anomalies': return <AnomaliesPage />;
       case 'assistant': return <AIAssistantPage />;
@@ -51,7 +53,9 @@ const AppContent: React.FC = () => {
               </div>
             </div>
           ) : (
-            renderTab()
+            <Suspense fallback={<div className="flex justify-center py-16 text-xs text-slate-400">Loading module...</div>}>
+              {renderTab()}
+            </Suspense>
           )}
         </main>
       </div>

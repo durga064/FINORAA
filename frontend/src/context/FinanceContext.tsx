@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
-import { User, HealthScore, Transaction, Budget, Bill, FinancialGoal, AnomalyAlert, NotificationItem } from '../types';
+import { User, HealthScore, Transaction, Budget, Bill, FinancialGoal, AnomalyAlert, NotificationItem, DashboardData, DebtData } from '../types';
 import * as api from '../services/api';
 
 interface Toast {
@@ -14,6 +14,8 @@ interface FinanceContextType {
   toggleTheme: () => void;
   user: User | null;
   healthScore: HealthScore | null;
+  dashboard: DashboardData | null;
+  debt: DebtData | null;
   transactions: Transaction[];
   budgets: Budget[];
   bills: Bill[];
@@ -28,6 +30,7 @@ interface FinanceContextType {
   refreshData: () => Promise<void>;
   addTransaction: (tx: Omit<Transaction, 'id'>) => Promise<void>;
   removeTransaction: (id: string) => Promise<void>;
+  updateTransaction: (id: string, tx: Omit<Transaction, 'id'>) => Promise<void>;
   addBudget: (b: Omit<Budget, 'id' | 'spent'>) => Promise<void>;
   addBill: (b: Omit<Bill, 'id'>) => Promise<void>;
   payBill: (id: string) => Promise<void>;
@@ -47,6 +50,8 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [theme, setTheme] = useState<'dark' | 'light'>('dark');
   const [user, setUser] = useState<User | null>(null);
   const [healthScore, setHealthScore] = useState<HealthScore | null>(null);
+  const [dashboard, setDashboard] = useState<DashboardData | null>(null);
+  const [debt, setDebt] = useState<DebtData | null>(null);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [budgets, setBudgets] = useState<Budget[]>([]);
   const [bills, setBills] = useState<Bill[]>([]);
@@ -81,9 +86,11 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const refreshData = async () => {
     setLoading(true);
     try {
-      const [uData, hsData, txData, bData, billData, gData, anomData, notifData] = await Promise.all([
+      const [uData, hsData, dashboardData, debtData, txData, bData, billData, gData, anomData, notifData] = await Promise.all([
         api.fetchUser(),
         api.fetchHealthScore(),
+        api.fetchDashboard(),
+        api.fetchDebt(),
         api.fetchTransactions(),
         api.fetchBudgets(),
         api.fetchBills(),
@@ -94,14 +101,16 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
       setUser(uData);
       setHealthScore(hsData);
+      setDashboard(dashboardData);
+      setDebt(debtData);
       setTransactions(txData);
       setBudgets(bData);
       setBills(billData);
       setGoals(gData);
       setAnomalies(anomData);
       setNotifications(notifData);
-    } catch (err: any) {
-      console.error('Failed to load financial data from API:', err);
+    } catch (error) {
+      console.error('Failed to load financial data from API:', error);
       addToast('error', 'API Sync Error', 'Using local snapshot data.');
     } finally {
       setLoading(false);
@@ -122,7 +131,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         addToast('success', 'Transaction Added', `${created.merchant} - ₹${created.amount.toLocaleString()}`);
       }
       refreshData();
-    } catch (err: any) {
+    } catch {
       addToast('error', 'Failed to add transaction');
     }
   };
@@ -133,8 +142,19 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
       setTransactions(prev => prev.filter(t => t.id !== id));
       addToast('info', 'Transaction Removed');
       refreshData();
-    } catch (err: any) {
+    } catch {
       addToast('error', 'Failed to remove transaction');
+    }
+  };
+
+  const updateTransaction = async (id: string, tx: Omit<Transaction, 'id'>) => {
+    try {
+      const updated = await api.updateTransaction(id, tx);
+      setTransactions(prev => prev.map(item => item.id === id ? updated : item));
+      addToast('success', 'Transaction Updated');
+      await refreshData();
+    } catch {
+      addToast('error', 'Failed to update transaction');
     }
   };
 
@@ -143,7 +163,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const created = await api.createBudget(b);
       setBudgets(prev => [...prev, created]);
       addToast('success', 'Budget Created', `${created.category} - ₹${created.planned.toLocaleString()}`);
-    } catch (err: any) {
+    } catch {
       addToast('error', 'Failed to create budget');
     }
   };
@@ -153,7 +173,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const created = await api.createBill(b);
       setBills(prev => [...prev, created]);
       addToast('success', 'Bill Scheduled', `${created.name} due ${created.dueDate}`);
-    } catch (err: any) {
+    } catch {
       addToast('error', 'Failed to schedule bill');
     }
   };
@@ -164,7 +184,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
       setBills(prev => prev.map(b => b.id === id ? { ...b, status: 'Paid' } : b));
       addToast('success', 'Bill Paid Successfully', `Paid ₹${res.bill.amount.toLocaleString()} for ${res.bill.name}`);
       refreshData();
-    } catch (err: any) {
+    } catch {
       addToast('error', 'Failed to process bill payment');
     }
   };
@@ -174,7 +194,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const created = await api.createGoal(g);
       setGoals(prev => [...prev, created]);
       addToast('success', 'Financial Goal Created', `${created.title} (Target: ₹${created.targetAmount.toLocaleString()})`);
-    } catch (err: any) {
+    } catch {
       addToast('error', 'Failed to create financial goal');
     }
   };
@@ -184,7 +204,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
       await api.resolveAnomaly(id);
       setAnomalies(prev => prev.map(a => a.id === id ? { ...a, status: 'Resolved' } : a));
       addToast('success', 'Anomaly Resolved', 'Marked transaction as safe.');
-    } catch (err: any) {
+    } catch {
       addToast('error', 'Failed to resolve anomaly');
     }
   };
@@ -193,8 +213,8 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     try {
       await api.markNotificationRead(id);
       setNotifications(prev => prev.map(n => n.id === id ? { ...n, read: true } : n));
-    } catch (err: any) {
-      console.error(err);
+    } catch (error) {
+      console.error('Failed to mark notification read:', error);
     }
   };
 
@@ -203,7 +223,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
       await api.resetDemoData();
       addToast('info', 'Demo Reset Complete', 'Loaded initial demo dataset.');
       refreshData();
-    } catch (err: any) {
+    } catch {
       addToast('error', 'Failed to reset demo data');
     }
   };
@@ -212,9 +232,9 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   return (
     <FinanceContext.Provider value={{
-      theme, toggleTheme, user, healthScore, transactions, budgets, bills, goals,
+      theme, toggleTheme, user, healthScore, dashboard, debt, transactions, budgets, bills, goals,
       anomalies, notifications, unreadCount, loading, toasts, addToast, removeToast,
-      refreshData, addTransaction, removeTransaction, addBudget, addBill, payBill,
+      refreshData, addTransaction, removeTransaction, updateTransaction, addBudget, addBill, payBill,
       addGoal, resolveAnomaly, markNotificationRead, resetDemo, searchQuery, setSearchQuery,
       currentTab, setCurrentTab
     }}>
